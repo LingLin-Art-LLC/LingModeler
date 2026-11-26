@@ -1,0 +1,15 @@
+target/
+.git/
+*.log
+ling-lang.org/
+assets/
+examples/*
+!examples/basics/
+!examples/lingos/
+examples-web/
+dist/
+benchmarks/
+AST/
+docs/
+editors/
+cache/

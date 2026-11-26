@@ -1,0 +1,8 @@
+screenshots/
+projects/
+settings.txt
+*.log
+autosave.lmesh
+dist/
+.ling-build/
+cache/

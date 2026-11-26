@@ -1,0 +1,1752 @@
+# ━━━ chargen.ling — parametric character base body (nude), Wind Waker .. Twilight Princess body types ━━━
+# See docs/CHARACTER_RESEARCH.md for the measurements and modelling process behind the numbers.
+#
+# Everything is measured in HEAD UNITS (hu = the head's height), then scaled to metres by the character's height, so one
+# set of numbers describes a 3-head Wind Waker hero and a 7.5-head Twilight Princess one. A PRESET supplies the base value of
+# every parameter; the dialog values are adjustments to it: kind "m" multiplies the preset, "a" adds to it, "s" replaces
+# it (-1 = keep the preset's value) and "x" is a plain switch. Coordinates: feet on y = 0, facing +Z, arms along +-X (T-pose);
+# -X is the character's .R side, +X is .L (the same convention as the other generators).
+#
+# Build recipe (the "process"):  1 landmarks from heads-tall proportions  2 torso as a loft through elliptical rings
+# 3 legs, feet, arms, hands as lofts  4 head = sphere displaced by gaussian "landmarks" (cheek, brow, sockets, nose,
+# lips, jaw)  5 eyes as separate meshes (ball in a socket, or a flat decal for the cel-shaded look) with iris / pupil
+# patches  6 brows + lips as ribbons on the face surface  7 ears  8 hair shell  9 per-face colours.
+
+fn cg_p(k) { return st_get("cg_" + k, 0.0) }
+fn cg_put(k, v) { st_set("cg_" + k, v) }
+fn cg_pb(k, v) { st_set("cgb_" + k, v) }
+fn cg_g(x, s) { return pow(2.718281828, 0.0 - (x * x) / (2.0 * s * s)) }
+fn cg_sm(a, b, x) { return mx_smooth((x - a) / (b - a)) }
+fn cg_hsv(h, s, v) {
+    bind hh = h % 360.0
+    if hh < 0.0 { bind hh = hh + 360.0 }
+    bind ch = v * s
+    bind hp = hh / 60.0
+    bind xx = ch * (1.0 - abs(hp % 2.0 - 1.0))
+    bind rr = 0.0 bind gg = 0.0 bind bb = 0.0
+    if hp < 1.0 { bind rr = ch bind gg = xx }
+    else if hp < 2.0 { bind rr = xx bind gg = ch }
+    else if hp < 3.0 { bind gg = ch bind bb = xx }
+    else if hp < 4.0 { bind gg = xx bind bb = ch }
+    else if hp < 5.0 { bind rr = xx bind bb = ch }
+    else { bind rr = ch bind bb = xx }
+    bind mm = v - ch
+    return c_rgb((rr + mm) * 255.0, (gg + mm) * 255.0, (bb + mm) * 255.0)
+}
+# skin tone 0 (pale) .. 1 (deep), optionally tinted towards a hue (blue-grey imp, green orc ...)
+fn cg_skin_col(tone, hue, tint) {
+    bind t = clampf(tone, 0.0, 1.0)
+    bind s0 = c_rgb(255.0, 226.0, 204.0) bind s1 = c_rgb(236.0, 188.0, 150.0) bind s2 = c_rgb(190.0, 138.0, 100.0)
+    bind s3 = c_rgb(120.0, 80.0, 58.0) bind s4 = c_rgb(64.0, 42.0, 34.0)
+    bind col = s0
+    if t < 0.25 { bind col = c_mix(s0, s1, t / 0.25) }
+    else if t < 0.5 { bind col = c_mix(s1, s2, (t - 0.25) / 0.25) }
+    else if t < 0.75 { bind col = c_mix(s2, s3, (t - 0.5) / 0.25) }
+    else { bind col = c_mix(s3, s4, (t - 0.75) / 0.25) }
+    bind lum = (c_r(col) + c_g(col) + c_b(col)) / 765.0
+    bind tc = cg_hsv(hue, 0.5, clampf(lum * 1.1 + 0.08, 0.0, 1.0))
+    return c_mix(col, tc, clampf(tint, 0.0, 1.0))
+}
+
+# ── parameter table ─────────────────────────────────────────────────────────────────────────────────────────────
+# [key, label, kind, min, max, decimals, tab, default adjustment, base value]
+fn cg_tabs() { return ["Size", "Torso", "Limbs", "Head", "Eyes", "Face", "Colour", "Hair"] }
+fn cg_table() {
+    return [
+        ["preset", "Preset (use the buttons above)", "x", 0.0, 11.0, 0.0, 0.0, 0.0, 0.0],
+        ["height", "Height (x preset)", "m", 0.3, 2.0, 2.0, 0.0, 1.0, 1.75],
+        ["leg", "Leg length (x)", "m", 0.4, 2.0, 2.0, 0.0, 1.0, 3.45],
+        ["torso", "Torso length (x)", "m", 0.4, 2.0, 2.0, 0.0, 1.0, 2.55],
+        ["neck", "Neck length (x)", "m", 0.2, 3.0, 2.0, 0.0, 1.0, 0.30],
+        ["smooth", "Mesh detail 8-28 (-1 preset)", "s", 0.0 - 1.0, 28.0, 0.0, 0.0, 0.0 - 1.0, 20.0],
+        ["muscle", "Muscle (+)", "a", 0.0 - 0.5, 1.0, 2.0, 0.0, 0.0, 0.25],
+        ["fat", "Body fat (+)", "a", 0.0 - 0.5, 1.0, 2.0, 0.0, 0.0, 0.0],
+        ["sep", "Separate part objects (0/1)", "x", 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        ["rig", "Auto-rig + weights (0/1, merged)", "x", 0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+        ["shoulder", "Shoulder width (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 1.0],
+        ["chest_d", "Chest depth (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.42],
+        ["chest_full", "Chest fullness (+)", "a", 0.0 - 0.5, 1.0, 2.0, 1.0, 0.0, 0.0],
+        ["waist_w", "Waist width (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.62],
+        ["waist_d", "Waist depth (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.36],
+        ["hip_w", "Hip width (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.72],
+        ["hip_d", "Hip depth (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.40],
+        ["butt", "Rear fullness (+)", "a", 0.0 - 0.5, 1.0, 2.0, 1.0, 0.0, 0.0],
+        ["neck_r", "Neck thickness (x)", "m", 0.4, 2.0, 2.0, 1.0, 1.0, 0.20],
+        ["arm", "Arm length (x)", "m", 0.4, 2.0, 2.0, 2.0, 1.0, 2.7],
+        ["arm_r", "Upper arm thickness (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.19],
+        ["fore_r", "Forearm thickness (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.14],
+        ["arm_drop", "Arm pose: 0 T-pose .. 60 A-pose (deg)", "a", 0.0, 80.0, 0.0, 2.0, 0.0, 0.0],
+        ["hand", "Hand length (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.62],
+        ["hand_w", "Hand width (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.27],
+        ["fingers", "Fingers 0 mitten 1 split (-1 preset)", "s", 0.0 - 1.0, 1.0, 0.0, 2.0, 0.0 - 1.0, 1.0],
+        ["finger_len", "Finger length (x)", "m", 0.3, 2.0, 2.0, 2.0, 1.0, 0.55],
+        ["thumb", "Thumb length (x)", "m", 0.3, 2.0, 2.0, 2.0, 1.0, 0.42],
+        ["thigh_r", "Thigh thickness (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.30],
+        ["knee_r", "Knee thickness (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.21],
+        ["calf", "Calf bulge (x)", "m", 0.5, 1.8, 2.0, 2.0, 1.0, 1.0],
+        ["ankle_r", "Ankle thickness (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.13],
+        ["foot_len", "Foot length (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 1.0],
+        ["foot_w", "Foot width (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.42],
+        ["foot_h", "Foot height (x)", "m", 0.4, 2.5, 2.0, 2.0, 1.0, 0.28],
+        ["head_w", "Head width (x)", "m", 0.6, 1.6, 2.0, 3.0, 1.0, 0.78],
+        ["head_d", "Head depth (x)", "m", 0.6, 1.6, 2.0, 3.0, 1.0, 0.92],
+        ["jaw_w", "Jaw width (x)", "m", 0.5, 1.5, 2.0, 3.0, 1.0, 0.82],
+        ["chin_len", "Chin length (x)", "m", 0.6, 1.6, 2.0, 3.0, 1.0, 1.0],
+        ["chin_pt", "Chin point (+)", "a", 0.0 - 0.5, 1.0, 2.0, 3.0, 0.0, 0.2],
+        ["cheek", "Cheek fullness (+)", "a", 0.0 - 0.5, 1.5, 2.0, 3.0, 0.0, 0.25],
+        ["brow_ridge", "Brow ridge (+)", "a", 0.0 - 0.3, 1.5, 2.0, 3.0, 0.0, 0.25],
+        ["skull_back", "Back of skull (+)", "a", 0.0 - 0.5, 1.0, 2.0, 3.0, 0.0, 0.0],
+        ["ear_len", "Ear length (x)", "m", 0.0, 4.0, 2.0, 3.0, 1.0, 0.32],
+        ["ear_w", "Ear width (x)", "m", 0.2, 3.0, 2.0, 3.0, 1.0, 0.20],
+        ["ear_point", "Ear point 0 round .. 1 elf (+)", "a", 0.0 - 0.5, 1.0, 2.0, 3.0, 0.0, 0.0],
+        ["ear_h", "Ear height (+)", "a", 0.0 - 0.3, 0.3, 2.0, 3.0, 0.0, 0.0],
+        ["ear_angle", "Ear angle up (deg)", "a", 0.0 - 30.0, 60.0, 0.0, 3.0, 0.0, 15.0],
+        ["eye_style", "Eye style 0 ball 1 flat decal (-1 preset)", "s", 0.0 - 1.0, 1.0, 0.0, 4.0, 0.0 - 1.0, 0.0],
+        ["eye_size", "Eye size (x)", "m", 0.3, 3.0, 2.0, 4.0, 1.0, 1.0],
+        ["eye_sep", "Eye spacing (x)", "m", 0.5, 1.6, 2.0, 4.0, 1.0, 1.0],
+        ["eye_y", "Eye height on face (+)", "a", 0.0 - 0.4, 0.4, 2.0, 4.0, 0.0, 0.0],
+        ["eye_tilt", "Eye tilt (deg, outer corner up)", "a", 0.0 - 25.0, 40.0, 0.0, 4.0, 0.0, 0.0],
+        ["eye_shape", "Eye shape 0 round 1 almond 2 slit 3 tall", "s", 0.0 - 1.0, 3.0, 0.0, 4.0, 0.0 - 1.0, 1.0],
+        ["iris", "Iris size (x)", "m", 0.3, 1.8, 2.0, 4.0, 1.0, 0.55],
+        ["pupil_shape", "Pupil 0 round 1 slit 2 goat 3 diamond 4 star", "s", 0.0 - 1.0, 4.0, 0.0, 4.0, 0.0 - 1.0, 0.0],
+        ["pupil_size", "Pupil size (x)", "m", 0.3, 2.0, 2.0, 4.0, 1.0, 0.45],
+        ["socket", "Eye socket 0 flat 1 deep 2 hooded 3 puffy", "s", 0.0 - 1.0, 3.0, 0.0, 4.0, 0.0 - 1.0, 1.0],
+        ["socket_depth", "Socket depth (x)", "m", 0.0, 3.0, 2.0, 4.0, 1.0, 0.5],
+        ["eye_depth", "Eye set-in (+ deeper)", "a", 0.0 - 0.5, 0.8, 2.0, 4.0, 0.0, 0.0],
+        ["brow_thick", "Eyebrow thickness (x)", "m", 0.0, 3.0, 2.0, 4.0, 1.0, 1.0],
+        ["brow_h", "Eyebrow height (+)", "a", 0.0 - 0.1, 0.4, 2.0, 4.0, 0.0, 0.2],
+        ["brow_tilt", "Eyebrow tilt (+ angry / - sad)", "a", 0.0 - 0.3, 0.3, 2.0, 4.0, 0.0, 0.0],
+        ["brow_arch", "Eyebrow arch (+)", "a", 0.0 - 0.1, 0.3, 2.0, 4.0, 0.0, 0.05],
+        ["hilite", "Eye highlight size (+)", "a", 0.0, 1.0, 2.0, 4.0, 0.0, 0.35],
+        ["nose_len", "Nose length / tip (x)", "m", 0.0, 3.0, 2.0, 5.0, 1.0, 0.4],
+        ["nose_w", "Nose width (x)", "m", 0.3, 2.5, 2.0, 5.0, 1.0, 0.5],
+        ["nose_bridge", "Nose bridge (x)", "m", 0.0, 3.0, 2.0, 5.0, 1.0, 0.35],
+        ["nose_tip", "Nose tip up/down (+)", "a", 0.0 - 0.15, 0.15, 2.0, 5.0, 0.0, 0.0],
+        ["nostril", "Nostril wings (x)", "m", 0.0, 3.0, 2.0, 5.0, 1.0, 0.3],
+        ["mouth_w", "Mouth width (x)", "m", 0.3, 2.0, 2.0, 5.0, 1.0, 0.45],
+        ["mouth_y", "Mouth height (+)", "a", 0.0 - 0.2, 0.2, 2.0, 5.0, 0.0, 0.0],
+        ["lip_full", "Lip fullness (x)", "m", 0.0, 3.0, 2.0, 5.0, 1.0, 0.4],
+        ["smile", "Smile (+) / frown (-)", "a", 0.0 - 0.5, 0.6, 2.0, 5.0, 0.0, 0.15],
+        ["skin_tone", "Skin tone 0 pale .. 1 deep (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 6.0, 0.0 - 1.0, 0.3],
+        ["skin_hue", "Skin tint hue (deg, -1 preset)", "s", 0.0 - 1.0, 360.0, 0.0, 6.0, 0.0 - 1.0, 30.0],
+        ["skin_tint", "Skin tint strength (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 6.0, 0.0 - 1.0, 0.0],
+        ["blush", "Cheek blush (+)", "a", 0.0, 1.0, 2.0, 6.0, 0.0, 0.15],
+        ["iris_hue", "Iris hue (deg, -1 preset)", "s", 0.0 - 1.0, 360.0, 0.0, 6.0, 0.0 - 1.0, 210.0],
+        ["iris_sat", "Iris saturation (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 6.0, 0.0 - 1.0, 0.6],
+        ["iris_val", "Iris brightness (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 6.0, 0.0 - 1.0, 0.6],
+        ["sclera", "Eye-white brightness (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 6.0, 0.0 - 1.0, 0.96],
+        ["hair_style", "Hair 0 none 1 cap 2 tufts 3 long 4 spiky", "s", 0.0 - 1.0, 4.0, 0.0, 7.0, 0.0 - 1.0, 2.0],
+        ["hair_hue", "Hair hue (deg, -1 preset)", "s", 0.0 - 1.0, 360.0, 0.0, 7.0, 0.0 - 1.0, 40.0],
+        ["hair_sat", "Hair saturation (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 7.0, 0.0 - 1.0, 0.65],
+        ["hair_val", "Hair brightness (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 7.0, 0.0 - 1.0, 0.8],
+        ["hair_len", "Hair length (x)", "m", 0.3, 3.0, 2.0, 7.0, 1.0, 1.0]
+    ]
+}
+
+# presets: overrides on top of the table's base values (head units; see docs/CHARACTER_RESEARCH.md)
+fn cg_preset(p) {
+    if p == 0.0 {
+        # Wind Waker Link: ~3 heads tall, huge head, stubby limbs, mitten hands, big flat decal eyes, no nose to speak of
+        cg_pb("height", 1.25) cg_pb("leg", 1.05) cg_pb("torso", 0.85) cg_pb("neck", 0.10) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.60) cg_pb("chest_d", 0.31) cg_pb("waist_w", 0.43) cg_pb("waist_d", 0.30) cg_pb("hip_w", 0.46) cg_pb("hip_d", 0.31) cg_pb("neck_r", 0.20)
+        cg_pb("arm", 1.4) cg_pb("arm_r", 0.14) cg_pb("fore_r", 0.115) cg_pb("hand", 0.42) cg_pb("hand_w", 0.19) cg_pb("fingers", 0.0) cg_pb("thumb", 0.5)
+        cg_pb("thigh_r", 0.20) cg_pb("knee_r", 0.16) cg_pb("ankle_r", 0.13) cg_pb("foot_len", 0.85) cg_pb("foot_w", 0.27) cg_pb("foot_h", 0.2)
+        cg_pb("head_w", 1.04) cg_pb("head_d", 0.98) cg_pb("jaw_w", 0.92) cg_pb("chin_len", 0.85) cg_pb("chin_pt", 0.0) cg_pb("cheek", 0.1) cg_pb("brow_ridge", 0.0)
+        cg_pb("ear_len", 0.5) cg_pb("ear_w", 0.22) cg_pb("ear_point", 1.0) cg_pb("ear_angle", 12.0)
+        cg_pb("eye_style", 1.0) cg_pb("eye_size", 1.9) cg_pb("eye_y", 0.0 - 0.12) cg_pb("eye_shape", 3.0) cg_pb("eye_tilt", 4.0) cg_pb("iris", 0.8) cg_pb("pupil_size", 0.5) cg_pb("socket", 0.0)
+        cg_pb("brow_h", 0.3) cg_pb("brow_thick", 0.8)
+        cg_pb("nose_len", 0.1) cg_pb("nose_w", 0.2) cg_pb("nose_bridge", 0.05) cg_pb("nostril", 0.0) cg_pb("mouth_w", 0.2) cg_pb("lip_full", 0.0) cg_pb("smile", 0.2)
+        cg_pb("skin_tone", 0.18) cg_pb("hair_hue", 48.0) cg_pb("iris_hue", 212.0)
+    }
+    if p == 1.0 {
+        # Twilight Princess Link: realistic ~7.2 heads, lean athlete, hooded eyes, soft elf ears
+        cg_pb("height", 1.75) cg_pb("muscle", 0.3) cg_pb("ear_point", 0.55) cg_pb("eye_size", 0.82) cg_pb("eye_shape", 1.0) cg_pb("eye_tilt", 3.0)
+        cg_pb("iris", 0.6) cg_pb("socket", 2.0) cg_pb("socket_depth", 0.8) cg_pb("brow_ridge", 0.4) cg_pb("nose_len", 0.5) cg_pb("nose_bridge", 0.45)
+        cg_pb("head_w", 0.72) cg_pb("head_d", 0.9) cg_pb("jaw_w", 0.85) cg_pb("skin_tone", 0.28) cg_pb("hair_hue", 36.0) cg_pb("iris_hue", 205.0) cg_pb("lip_full", 0.35) cg_pb("smile", 0.0)
+        cg_pb("fingers", 1.0) cg_pb("eye_y", 0.0 - 0.02) cg_pb("brow_h", 0.14)
+    }
+    if p == 2.0 {
+        # Midna (imp form): tiny, ~3.2 heads, thin limbs, oversized head, long fingers, blue-grey skin, glowing orange eyes
+        cg_pb("height", 1.05) cg_pb("leg", 1.3) cg_pb("torso", 0.95) cg_pb("neck", 0.12) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.5) cg_pb("chest_d", 0.27) cg_pb("waist_w", 0.3) cg_pb("waist_d", 0.24) cg_pb("hip_w", 0.38) cg_pb("hip_d", 0.26) cg_pb("neck_r", 0.14)
+        cg_pb("arm", 1.9) cg_pb("arm_r", 0.095) cg_pb("fore_r", 0.075) cg_pb("hand", 0.55) cg_pb("hand_w", 0.17) cg_pb("fingers", 1.0) cg_pb("finger_len", 0.75)
+        cg_pb("thigh_r", 0.12) cg_pb("knee_r", 0.1) cg_pb("ankle_r", 0.075) cg_pb("foot_len", 0.7) cg_pb("foot_w", 0.2) cg_pb("foot_h", 0.16) cg_pb("calf", 0.9)
+        cg_pb("head_w", 1.0) cg_pb("head_d", 0.95) cg_pb("jaw_w", 0.7) cg_pb("chin_len", 0.9) cg_pb("chin_pt", 0.45) cg_pb("cheek", 0.05) cg_pb("brow_ridge", 0.15)
+        cg_pb("ear_len", 0.22) cg_pb("ear_w", 0.15) cg_pb("ear_point", 0.8)
+        cg_pb("eye_style", 0.0) cg_pb("eye_size", 1.5) cg_pb("eye_shape", 1.0) cg_pb("eye_tilt", 12.0) cg_pb("iris", 0.7) cg_pb("pupil_shape", 2.0) cg_pb("pupil_size", 0.55)
+        cg_pb("socket", 3.0) cg_pb("brow_h", 0.28) cg_pb("brow_tilt", 0.12) cg_pb("nose_len", 0.15) cg_pb("nose_w", 0.2) cg_pb("mouth_w", 0.3) cg_pb("lip_full", 0.3) cg_pb("smile", 0.35)
+        cg_pb("skin_tone", 0.82) cg_pb("skin_hue", 225.0) cg_pb("skin_tint", 0.55) cg_pb("iris_hue", 28.0) cg_pb("iris_sat", 0.95) cg_pb("iris_val", 0.95) cg_pb("sclera", 0.55)
+        cg_pb("hair_style", 3.0) cg_pb("hair_hue", 22.0) cg_pb("hair_sat", 0.95) cg_pb("hair_val", 0.9) cg_pb("hair_len", 1.8)
+    }
+    if p == 3.0 {
+        # Ganondorf: 2.3 m, ~8 heads, huge frame, heavy brow ridge, deep-set slit-pupil gold eyes
+        cg_pb("height", 2.3) cg_pb("leg", 3.7) cg_pb("torso", 3.0) cg_pb("neck", 0.45) cg_pb("muscle", 0.85)
+        cg_pb("shoulder", 1.38) cg_pb("chest_d", 0.56) cg_pb("waist_w", 0.86) cg_pb("waist_d", 0.5) cg_pb("hip_w", 0.95) cg_pb("hip_d", 0.5) cg_pb("neck_r", 0.31)
+        cg_pb("arm", 3.1) cg_pb("arm_r", 0.33) cg_pb("fore_r", 0.24) cg_pb("hand", 0.82) cg_pb("hand_w", 0.36) cg_pb("fingers", 1.0)
+        cg_pb("thigh_r", 0.43) cg_pb("knee_r", 0.3) cg_pb("ankle_r", 0.18) cg_pb("foot_len", 1.15) cg_pb("foot_w", 0.52) cg_pb("foot_h", 0.34) cg_pb("calf", 1.15)
+        cg_pb("head_w", 0.86) cg_pb("head_d", 1.0) cg_pb("jaw_w", 1.0) cg_pb("chin_len", 1.15) cg_pb("chin_pt", 0.4) cg_pb("cheek", 0.35) cg_pb("brow_ridge", 0.75)
+        cg_pb("ear_len", 0.55) cg_pb("ear_w", 0.2) cg_pb("ear_point", 0.8)
+        cg_pb("eye_size", 0.72) cg_pb("eye_shape", 2.0) cg_pb("eye_tilt", 8.0) cg_pb("iris", 0.7) cg_pb("pupil_shape", 1.0) cg_pb("pupil_size", 0.45)
+        cg_pb("socket", 2.0) cg_pb("socket_depth", 1.2) cg_pb("eye_depth", 0.15) cg_pb("brow_thick", 1.5) cg_pb("brow_h", 0.1) cg_pb("brow_tilt", 0.18)
+        cg_pb("nose_len", 0.75) cg_pb("nose_w", 0.5) cg_pb("nose_bridge", 0.7) cg_pb("mouth_w", 0.5) cg_pb("lip_full", 0.2) cg_pb("smile", 0.0 - 0.2)
+        cg_pb("skin_tone", 0.55) cg_pb("skin_hue", 20.0) cg_pb("skin_tint", 0.25) cg_pb("iris_hue", 48.0) cg_pb("iris_sat", 0.9) cg_pb("iris_val", 0.85)
+        cg_pb("hair_style", 3.0) cg_pb("hair_hue", 12.0) cg_pb("hair_sat", 0.85) cg_pb("hair_val", 0.6) cg_pb("hair_len", 1.4)
+    }
+    if p == 4.0 {
+        # Zelda / elegant slender elf: tall, narrow shoulders, long neck, soft features, big almond eyes
+        cg_pb("height", 1.68) cg_pb("leg", 3.7) cg_pb("torso", 2.4) cg_pb("neck", 0.38) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.84) cg_pb("chest_d", 0.37) cg_pb("chest_full", 0.15) cg_pb("waist_w", 0.48) cg_pb("waist_d", 0.3) cg_pb("hip_w", 0.74) cg_pb("hip_d", 0.4) cg_pb("neck_r", 0.15)
+        cg_pb("arm", 2.55) cg_pb("arm_r", 0.13) cg_pb("fore_r", 0.1) cg_pb("hand", 0.58) cg_pb("hand_w", 0.2) cg_pb("fingers", 1.0) cg_pb("finger_len", 0.6)
+        cg_pb("thigh_r", 0.27) cg_pb("knee_r", 0.18) cg_pb("ankle_r", 0.1) cg_pb("foot_len", 0.95) cg_pb("foot_w", 0.34) cg_pb("foot_h", 0.24)
+        cg_pb("head_w", 0.7) cg_pb("head_d", 0.86) cg_pb("jaw_w", 0.72) cg_pb("chin_pt", 0.3) cg_pb("cheek", 0.22) cg_pb("brow_ridge", 0.05)
+        cg_pb("ear_len", 0.52) cg_pb("ear_point", 1.0) cg_pb("eye_size", 1.15) cg_pb("eye_shape", 1.0) cg_pb("eye_tilt", 8.0) cg_pb("iris", 0.65) cg_pb("socket", 3.0) cg_pb("socket_depth", 0.4)
+        cg_pb("brow_h", 0.22) cg_pb("brow_thick", 0.7) cg_pb("nose_len", 0.3) cg_pb("nose_bridge", 0.25) cg_pb("nose_w", 0.38) cg_pb("lip_full", 0.8) cg_pb("smile", 0.25)
+        cg_pb("skin_tone", 0.1) cg_pb("blush", 0.3) cg_pb("hair_style", 3.0) cg_pb("hair_hue", 38.0) cg_pb("hair_len", 2.2)
+    }
+    if p == 5.0 {
+        # chibi: 2.6 heads, giant flat eyes
+        cg_pb("height", 0.9) cg_pb("leg", 0.8) cg_pb("torso", 0.72) cg_pb("neck", 0.05) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.5) cg_pb("chest_d", 0.3) cg_pb("waist_w", 0.42) cg_pb("waist_d", 0.3) cg_pb("hip_w", 0.44) cg_pb("hip_d", 0.3) cg_pb("neck_r", 0.2)
+        cg_pb("arm", 1.1) cg_pb("arm_r", 0.14) cg_pb("fore_r", 0.12) cg_pb("hand", 0.36) cg_pb("hand_w", 0.18) cg_pb("fingers", 0.0)
+        cg_pb("thigh_r", 0.2) cg_pb("knee_r", 0.16) cg_pb("ankle_r", 0.13) cg_pb("foot_len", 0.7) cg_pb("foot_w", 0.26) cg_pb("foot_h", 0.2)
+        cg_pb("head_w", 1.12) cg_pb("head_d", 1.0) cg_pb("jaw_w", 0.88) cg_pb("chin_len", 0.8) cg_pb("cheek", 0.2)
+        cg_pb("ear_len", 0.3) cg_pb("ear_w", 0.2) cg_pb("eye_style", 1.0) cg_pb("eye_size", 2.1) cg_pb("eye_y", 0.0 - 0.14) cg_pb("eye_shape", 0.0) cg_pb("iris", 0.85)
+        cg_pb("socket", 0.0) cg_pb("nose_len", 0.05) cg_pb("nose_w", 0.15) cg_pb("nose_bridge", 0.0) cg_pb("nostril", 0.0) cg_pb("mouth_w", 0.18) cg_pb("lip_full", 0.0) cg_pb("smile", 0.3)
+        cg_pb("hair_len", 0.8) cg_pb("blush", 0.45)
+    }
+    if p == 6.0 {
+        # villager (man): ordinary adult, round ears, short brown hair
+        cg_pb("muscle", 0.15) cg_pb("ear_point", 0.0) cg_pb("eye_size", 0.9) cg_pb("eye_shape", 0.0) cg_pb("iris", 0.55) cg_pb("socket", 1.0) cg_pb("brow_ridge", 0.3)
+        cg_pb("nose_len", 0.55) cg_pb("nose_w", 0.55) cg_pb("skin_tone", 0.35) cg_pb("hair_style", 1.0) cg_pb("hair_hue", 28.0) cg_pb("hair_sat", 0.6) cg_pb("hair_val", 0.35)
+        cg_pb("iris_hue", 28.0) cg_pb("iris_sat", 0.6) cg_pb("iris_val", 0.4) cg_pb("fingers", 1.0) cg_pb("brow_h", 0.14) cg_pb("smile", 0.05) cg_pb("lip_full", 0.35) cg_pb("chin_pt", 0.1)
+    }
+    if p == 7.0 {
+        # villager (woman): narrower shoulders, fuller hips, long hair, big green eyes
+        cg_pb("height", 1.62) cg_pb("leg", 3.55) cg_pb("torso", 2.4) cg_pb("neck", 0.34) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.82) cg_pb("chest_full", 0.2) cg_pb("waist_w", 0.5) cg_pb("hip_w", 0.82) cg_pb("hip_d", 0.44) cg_pb("butt", 0.15) cg_pb("neck_r", 0.15)
+        cg_pb("arm", 2.5) cg_pb("arm_r", 0.14) cg_pb("fore_r", 0.105) cg_pb("hand", 0.58) cg_pb("hand_w", 0.2) cg_pb("fingers", 1.0)
+        cg_pb("thigh_r", 0.3) cg_pb("ankle_r", 0.095) cg_pb("foot_len", 0.9) cg_pb("foot_w", 0.34)
+        cg_pb("head_w", 0.7) cg_pb("head_d", 0.86) cg_pb("jaw_w", 0.74) cg_pb("chin_pt", 0.2) cg_pb("cheek", 0.28) cg_pb("brow_ridge", 0.05) cg_pb("ear_point", 0.0)
+        cg_pb("eye_size", 1.05) cg_pb("eye_shape", 1.0) cg_pb("eye_tilt", 4.0) cg_pb("socket", 0.0) cg_pb("nose_len", 0.3) cg_pb("nose_w", 0.38) cg_pb("lip_full", 0.9) cg_pb("smile", 0.2)
+        cg_pb("skin_tone", 0.3) cg_pb("blush", 0.25) cg_pb("hair_style", 3.0) cg_pb("hair_hue", 25.0) cg_pb("hair_sat", 0.7) cg_pb("hair_val", 0.4) cg_pb("hair_len", 2.0)
+        cg_pb("iris_hue", 120.0) cg_pb("iris_sat", 0.5) cg_pb("iris_val", 0.55)
+    }
+    if p == 8.0 {
+        # child: ~4.7 heads, big head, soft round face, small nose
+        cg_pb("height", 1.2) cg_pb("leg", 2.5) cg_pb("torso", 1.9) cg_pb("neck", 0.2) cg_pb("muscle", 0.0)
+        cg_pb("shoulder", 0.62) cg_pb("chest_d", 0.34) cg_pb("waist_w", 0.5) cg_pb("waist_d", 0.32) cg_pb("hip_w", 0.54) cg_pb("hip_d", 0.34) cg_pb("neck_r", 0.17)
+        cg_pb("arm", 2.2) cg_pb("arm_r", 0.15) cg_pb("fore_r", 0.12) cg_pb("hand", 0.5) cg_pb("hand_w", 0.23) cg_pb("fingers", 1.0)
+        cg_pb("thigh_r", 0.22) cg_pb("knee_r", 0.17) cg_pb("ankle_r", 0.11) cg_pb("foot_len", 0.9) cg_pb("foot_w", 0.38) cg_pb("foot_h", 0.25)
+        cg_pb("head_w", 0.9) cg_pb("head_d", 0.95) cg_pb("jaw_w", 0.78) cg_pb("chin_len", 0.8) cg_pb("chin_pt", 0.0) cg_pb("cheek", 0.35) cg_pb("brow_ridge", 0.0)
+        cg_pb("ear_len", 0.35) cg_pb("ear_point", 0.0) cg_pb("eye_size", 1.35) cg_pb("eye_y", 0.0 - 0.1) cg_pb("eye_shape", 0.0) cg_pb("iris", 0.75) cg_pb("socket", 0.0)
+        cg_pb("nose_len", 0.15) cg_pb("nose_w", 0.3) cg_pb("nose_bridge", 0.1) cg_pb("nostril", 0.15) cg_pb("mouth_w", 0.35) cg_pb("lip_full", 0.5) cg_pb("smile", 0.3)
+        cg_pb("blush", 0.35) cg_pb("skin_tone", 0.25) cg_pb("hair_style", 2.0)
+    }
+    if p == 9.0 {
+        # elder: thin, grey hair, heavy brow, long nose and ears, deep sockets
+        cg_pb("height", 1.62) cg_pb("muscle", 0.0 - 0.1) cg_pb("fat", 0.1)
+        cg_pb("shoulder", 0.9) cg_pb("chest_d", 0.38) cg_pb("waist_w", 0.66) cg_pb("hip_w", 0.7) cg_pb("neck_r", 0.17)
+        cg_pb("arm_r", 0.15) cg_pb("fore_r", 0.11) cg_pb("thigh_r", 0.25) cg_pb("knee_r", 0.19) cg_pb("calf", 0.85)
+        cg_pb("head_w", 0.7) cg_pb("jaw_w", 0.78) cg_pb("chin_pt", 0.35) cg_pb("cheek", 0.0 - 0.1) cg_pb("brow_ridge", 0.45)
+        cg_pb("ear_len", 0.42) cg_pb("ear_w", 0.22) cg_pb("ear_point", 0.0) cg_pb("eye_size", 0.75) cg_pb("eye_shape", 0.0) cg_pb("socket", 1.0) cg_pb("socket_depth", 1.0)
+        cg_pb("brow_thick", 1.6) cg_pb("brow_h", 0.08) cg_pb("nose_len", 0.8) cg_pb("nose_w", 0.55) cg_pb("nose_bridge", 0.5) cg_pb("mouth_w", 0.4) cg_pb("lip_full", 0.15) cg_pb("smile", 0.0 - 0.1)
+        cg_pb("skin_tone", 0.2) cg_pb("hair_style", 1.0) cg_pb("hair_hue", 0.0) cg_pb("hair_sat", 0.0) cg_pb("hair_val", 0.85) cg_pb("iris_hue", 200.0) cg_pb("iris_sat", 0.3) cg_pb("iris_val", 0.6)
+        cg_pb("fingers", 1.0)
+    }
+    if p == 10.0 {
+        # brute: huge, heavy, short neck, jutting jaw and brow
+        cg_pb("height", 1.95) cg_pb("leg", 3.2) cg_pb("torso", 3.0) cg_pb("neck", 0.2) cg_pb("muscle", 0.75) cg_pb("fat", 0.45)
+        cg_pb("shoulder", 1.4) cg_pb("chest_d", 0.6) cg_pb("waist_w", 0.95) cg_pb("waist_d", 0.62) cg_pb("hip_w", 0.95) cg_pb("hip_d", 0.56) cg_pb("neck_r", 0.34)
+        cg_pb("arm", 2.7) cg_pb("arm_r", 0.34) cg_pb("fore_r", 0.25) cg_pb("hand", 0.7) cg_pb("hand_w", 0.38) cg_pb("fingers", 1.0)
+        cg_pb("thigh_r", 0.42) cg_pb("knee_r", 0.28) cg_pb("ankle_r", 0.17) cg_pb("foot_len", 1.1) cg_pb("foot_w", 0.5) cg_pb("foot_h", 0.32)
+        cg_pb("head_w", 0.88) cg_pb("head_d", 0.98) cg_pb("jaw_w", 1.1) cg_pb("chin_len", 1.1) cg_pb("chin_pt", 0.1) cg_pb("cheek", 0.45) cg_pb("brow_ridge", 0.7)
+        cg_pb("ear_point", 0.0) cg_pb("ear_len", 0.3) cg_pb("eye_size", 0.7) cg_pb("eye_shape", 0.0) cg_pb("socket", 1.0) cg_pb("socket_depth", 1.0) cg_pb("brow_thick", 1.8)
+        cg_pb("nose_len", 0.6) cg_pb("nose_w", 0.7) cg_pb("nose_bridge", 0.5) cg_pb("mouth_w", 0.55) cg_pb("lip_full", 0.5) cg_pb("smile", 0.0 - 0.1)
+        cg_pb("skin_tone", 0.5) cg_pb("skin_hue", 15.0) cg_pb("skin_tint", 0.1) cg_pb("hair_style", 0.0) cg_pb("iris_hue", 25.0) cg_pb("iris_sat", 0.6) cg_pb("iris_val", 0.35)
+    }
+    if p == 11.0 {
+        # anime hero: tall and slim, huge tilted flat eyes, tiny nose and mouth, spiky coloured hair
+        cg_pb("height", 1.7) cg_pb("leg", 3.7) cg_pb("torso", 2.3) cg_pb("muscle", 0.1)
+        cg_pb("shoulder", 0.85) cg_pb("waist_w", 0.52) cg_pb("hip_w", 0.7) cg_pb("neck_r", 0.16)
+        cg_pb("arm", 2.6) cg_pb("arm_r", 0.14) cg_pb("fore_r", 0.105) cg_pb("hand", 0.6) cg_pb("hand_w", 0.2) cg_pb("fingers", 1.0)
+        cg_pb("thigh_r", 0.26) cg_pb("ankle_r", 0.1)
+        cg_pb("head_w", 0.76) cg_pb("head_d", 0.88) cg_pb("jaw_w", 0.68) cg_pb("chin_pt", 0.35) cg_pb("cheek", 0.12) cg_pb("brow_ridge", 0.0)
+        cg_pb("ear_point", 0.2) cg_pb("ear_len", 0.3) cg_pb("eye_style", 1.0) cg_pb("eye_size", 1.7) cg_pb("eye_y", 0.0 - 0.1) cg_pb("eye_shape", 1.0) cg_pb("eye_tilt", 6.0)
+        cg_pb("iris", 0.85) cg_pb("pupil_size", 0.4) cg_pb("socket", 0.0) cg_pb("brow_h", 0.28) cg_pb("brow_thick", 0.6)
+        cg_pb("nose_len", 0.12) cg_pb("nose_w", 0.2) cg_pb("nose_bridge", 0.05) cg_pb("nostril", 0.0) cg_pb("mouth_w", 0.28) cg_pb("lip_full", 0.3) cg_pb("smile", 0.2)
+        cg_pb("skin_tone", 0.12) cg_pb("blush", 0.2) cg_pb("hair_style", 4.0) cg_pb("hair_hue", 215.0) cg_pb("hair_sat", 0.7) cg_pb("hair_val", 0.55) cg_pb("hair_len", 1.2)
+        cg_pb("iris_hue", 140.0) cg_pb("iris_sat", 0.8) cg_pb("iris_val", 0.8)
+    }
+}
+fn cg_preset_names() { return ["Wind Waker", "Twilight Link", "Midna", "Ganondorf", "Zelda", "Chibi", "Villager M", "Villager F", "Child", "Elder", "Brute", "Anime"] }
+fn tl_preset_names() { return ["Hero", "Commoner", "Royal robe", "Armor", "Imp wrap", "Custom"] }
+
+# resolve base + adjustments into the cg_* values every builder reads
+fn cg_resolve(v) {
+    bind tb = cg_table()
+    bind i = 0.0
+    while i < len(tb) { bind r = list_get(tb, i) cg_pb(list_get(r, 0), list_get(r, 8)) bind i = i + 1.0 }
+    cg_preset(floor(list_get(v, 0)))
+    bind i = 0.0
+    while i < len(tb) {
+        bind r = list_get(tb, i)
+        bind k = list_get(r, 0) bind kind = list_get(r, 2)
+        bind base = st_get("cgb_" + k, 0.0)
+        bind adj = list_get(v, i)
+        bind out = base
+        if kind == "m" { bind out = base * adj }
+        if kind == "a" { bind out = base + adj }
+        if kind == "s" { if adj > 0.0 - 0.5 { bind out = adj } }
+        if kind == "x" { bind out = adj }
+        cg_put(k, out)
+        bind i = i + 1.0
+    }
+    bind lens = cg_p("leg") + cg_p("torso") + cg_p("neck") + 1.0
+    cg_put("hu", cg_p("height") / lens)
+    # derived face landmarks in head-sphere coordinates (u across, v up, both -1..1)
+    cg_put("ev", 0.0 - 0.02 + cg_p("eye_y"))
+    cg_put("eu", 0.30 * cg_p("eye_sep"))
+    cg_put("nt", 0.0 - 0.40 + cg_p("nose_tip"))
+    cg_put("mv", 0.0 - 0.62 + cg_p("mouth_y"))
+    bind sh = floor(cg_p("eye_shape"))
+    bind ex = 1.0 bind ey = 1.0
+    if sh == 1.0 { bind ex = 1.2 bind ey = 0.78 }
+    if sh == 2.0 { bind ex = 1.35 bind ey = 0.5 }
+    if sh == 3.0 { bind ex = 0.85 bind ey = 1.2 }
+    cg_put("eshx", ex) cg_put("eshy", ey)
+    cg_put("er", 0.085 * cg_p("eye_size"))
+}
+
+# ── geometry helpers ────────────────────────────────────────────────────────────────────────────────────────────
+fn cg_flat(g, col) {
+    bind out = list_new()
+    bind n = len(list_get(g, 5))
+    bind i = 0.0
+    while i < n { bind out = list_push(out, col) bind i = i + 1.0 }
+    return out
+}
+fn cg_rows(n, col) {
+    bind out = list_new()
+    bind i = 0.0
+    while i < n { bind out = list_push(out, col) bind i = i + 1.0 }
+    return out
+}
+# loft along Y through elliptical rings [y, rx, rz, ox, oz]; rowcols = one colour per band of faces. -> [geometry, face colours]
+fn cg_loft(rings, n, capb, capt, rowcols) {
+    bind nr = len(rings)
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind j = 0.0
+    while j < nr {
+        bind rg = list_get(rings, j)
+        bind ry = list_get(rg, 0) bind rx = list_get(rg, 1) bind rz = list_get(rg, 2) bind ox = list_get(rg, 3) bind oz = list_get(rg, 4)
+        bind i = 0.0
+        while i < n {
+            bind an = i / n * 6.28318530718
+            bind vx = list_push(vx, ox + cos(an) * rx) bind vy = list_push(vy, ry) bind vz = list_push(vz, oz + sin(an) * rz)
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind fi = list_new() bind fs = list_new() bind fc = list_new() bind fcol = list_new()
+    bind j = 0.0
+    while j < nr - 1.0 {
+        bind rcol = list_get(rowcols, j)
+        bind i = 0.0
+        while i < n {
+            bind i2 = (i + 1.0) % n
+            bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0) bind fcol = list_push(fcol, rcol)
+            bind fi = list_push(fi, j * n + i) bind fi = list_push(fi, (j + 1.0) * n + i) bind fi = list_push(fi, (j + 1.0) * n + i2) bind fi = list_push(fi, j * n + i2)
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    if capb {
+        bind r0 = list_get(rings, 0)
+        bind ci = len(vx)
+        bind vx = list_push(vx, list_get(r0, 3)) bind vy = list_push(vy, list_get(r0, 0)) bind vz = list_push(vz, list_get(r0, 4))
+        bind i = 0.0
+        while i < n {
+            bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0) bind fcol = list_push(fcol, list_get(rowcols, 0))
+            bind fi = list_push(fi, ci) bind fi = list_push(fi, i) bind fi = list_push(fi, (i + 1.0) % n)
+            bind i = i + 1.0
+        }
+    }
+    if capt {
+        bind r1 = list_get(rings, nr - 1.0)
+        bind ci = len(vx)
+        bind base = (nr - 1.0) * n
+        bind vx = list_push(vx, list_get(r1, 3)) bind vy = list_push(vy, list_get(r1, 0)) bind vz = list_push(vz, list_get(r1, 4))
+        bind i = 0.0
+        while i < n {
+            bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0) bind fcol = list_push(fcol, list_get(rowcols, nr - 2.0))
+            bind fi = list_push(fi, ci) bind fi = list_push(fi, base + (i + 1.0) % n) bind fi = list_push(fi, base + i)
+            bind i = i + 1.0
+        }
+    }
+    return [[vx, vy, vz, fi, fs, fc], fcol]
+}
+fn cg_ell(rx, ry, rz) { return gn_xform(pr_sphere(14.0, 10.0, 1.0), m_scale(rx, ry, rz)) }
+fn cg_add(ps, part, g, fcol, m) { return list_push(ps, [part, gn_xform(g, m), fcol]) }
+# triangle-fan patch from a flat [x0,y0,x1,y1,...] outline (counter-clockwise seen from +Z) at depth z, facing +Z
+fn cg_patch(pts, z) {
+    bind n = len(pts) / 2.0
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind vx = list_push(vx, 0.0) bind vy = list_push(vy, 0.0) bind vz = list_push(vz, z)
+    bind i = 0.0
+    while i < n { bind vx = list_push(vx, list_get(pts, i * 2.0)) bind vy = list_push(vy, list_get(pts, i * 2.0 + 1.0)) bind vz = list_push(vz, z) bind i = i + 1.0 }
+    bind fi = list_new() bind fs = list_new() bind fc = list_new()
+    bind i = 0.0
+    while i < n {
+        bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0)
+        bind fi = list_push(fi, 0.0) bind fi = list_push(fi, 1.0 + i) bind fi = list_push(fi, 1.0 + (i + 1.0) % n)
+        bind i = i + 1.0
+    }
+    return [vx, vy, vz, fi, fs, fc]
+}
+# pupil outline, unit size, counter-clockwise
+fn cg_pupil_pts(shape, rx, ry) {
+    bind pts = list_new()
+    bind s = floor(shape)
+    if s == 3.0 { return [rx, 0.0, 0.0, ry * 1.15, 0.0 - rx, 0.0, 0.0, 0.0 - ry * 1.15] }
+    if s == 4.0 {
+        bind k = 0.0
+        while k < 8.0 {
+            bind an = k / 8.0 * 6.28318530718 + 1.5707963
+            bind rd = sel(k % 2.0 < 0.5, 1.2, 0.3)
+            bind pts = list_push(pts, cos(an) * rx * rd) bind pts = list_push(pts, sin(an) * ry * rd)
+            bind k = k + 1.0
+        }
+        return pts
+    }
+    bind wx = rx bind wy = ry
+    if s == 1.0 { bind wx = rx * 0.3 bind wy = ry * 1.05 }
+    if s == 2.0 { bind wx = rx * 1.05 bind wy = ry * 0.42 }
+    bind k = 0.0
+    while k < 16.0 {
+        bind an = k / 16.0 * 6.28318530718
+        bind pts = list_push(pts, cos(an) * wx) bind pts = list_push(pts, sin(an) * wy)
+        bind k = k + 1.0
+    }
+    return pts
+}
+
+# ── the head: a sphere displaced by facial landmarks. (u, v, w) is a point on the unit sphere (w = towards the face) ──
+# returns the point in metres relative to the head centre
+fn cg_hpt(u, v, w) {
+    bind hu = cg_p("hu")
+    bind rx = cg_p("head_w") * 0.5 bind rz = cg_p("head_d") * 0.5
+    bind tj = cg_sm(0.05, 0.95, 0.0 - v)
+    bind xs = 1.0 - (1.0 - cg_p("jaw_w")) * tj
+    bind zs = 1.0 - 0.1 * tj
+    bind x = u * rx * xs
+    bind y = v * 0.5 * (1.0 + (cg_p("chin_len") - 1.0) * cg_sm(0.0, 1.0, 0.0 - v))
+    bind z = w * rz * zs
+    bind fr = cg_sm(0.0, 0.55, w)
+    bind au = abs(u)
+    bind ev = cg_p("ev") bind eu = cg_p("eu") bind nt = cg_p("nt") bind mv = cg_p("mv")
+    bind ew = 0.16 * cg_p("eye_size") * cg_p("eshx") bind eh = 0.16 * cg_p("eye_size") * cg_p("eshy")
+    bind d = 0.0
+    # cheeks and brow ridge
+    bind d = d + cg_p("cheek") * 0.10 * cg_g(v + 0.30, 0.26) * cg_g(au - 0.55, 0.24)
+    bind d = d + cg_p("brow_ridge") * 0.10 * cg_g(v - (ev + 0.26), 0.10) * cg_g(u, 0.78)
+    # eye sockets
+    bind sk = floor(cg_p("socket"))
+    bind sd = cg_p("socket_depth")
+    bind sgn = 0.0 - 1.0
+    while sgn <= 1.0 {
+        bind du = u - sgn * eu
+        bind dv = v - ev
+        bind gdu = cg_g(du, ew * 1.3) bind gdv = cg_g(dv, eh * 1.4)
+        if sk == 0.0 { bind d = d - sd * 0.02 * gdu * gdv }
+        if sk == 1.0 { bind d = d - sd * 0.10 * gdu * gdv }
+        if sk == 2.0 {
+            bind d = d - sd * 0.08 * gdu * gdv * cg_sm(ev + 0.1, ev - 0.08, v)
+            bind d = d + sd * 0.07 * cg_g(dv - eh * 1.7, eh * 0.8) * cg_g(du, ew * 1.5)
+        }
+        if sk == 3.0 {
+            bind rr = sqrt((du / (ew * 1.6)) * (du / (ew * 1.6)) + (dv / (eh * 1.6)) * (dv / (eh * 1.6)))
+            bind d = d + sd * 0.07 * cg_g(rr - 1.0, 0.4) - sd * 0.04 * gdu * gdv
+        }
+        bind sgn = sgn + 2.0
+    }
+    # nose: bridge, tip, wings, recess under the nose
+    bind sb = cg_sm(ev + 0.05, nt, v)
+    bind tail = 1.0 - cg_sm(nt, nt - 0.12, v)
+    bind nw = cg_p("nose_w")
+    bind d = d + cg_p("nose_bridge") * 0.075 * cg_g(u, 0.07 + nw * 0.2) * sb * tail
+    bind d = d + cg_p("nose_len") * 0.12 * cg_g(u, nw * 0.4) * cg_g(v - nt, 0.09)
+    bind d = d + cg_p("nostril") * 0.05 * cg_g(au - nw * 0.55, 0.1) * cg_g(v - (nt - 0.05), 0.07)
+    bind d = d - 0.02 * cg_g(u, 0.1) * cg_g(v - (nt - 0.17), 0.05)
+    # mouth region: lip mound and the dents at the corners
+    bind mw = cg_p("mouth_w")
+    bind d = d + cg_p("lip_full") * 0.05 * cg_g(u, mw * 0.8) * cg_g(v - mv, 0.08)
+    bind d = d - 0.02 * cg_g(au - mw, 0.08) * cg_g(v - mv, 0.05)
+    bind d = d * fr
+    # back of the skull
+    bind d = d + cg_p("skull_back") * 0.1 * cg_sm(0.0, 0.0 - 0.8, w) * cg_g(v - 0.2, 0.6)
+    bind z = z + cg_p("chin_pt") * 0.1 * cg_sm(0.5, 0.95, 0.0 - v) * max(0.0, w) * rz * 2.0
+    return [x * (1.0 + d) * hu, y * (1.0 + d) * hu, z * (1.0 + d) * hu]
+}
+fn cg_surf(u, v, lift) {
+    bind w = sqrt(max(0.0, 1.0 - u * u - v * v))
+    bind p = cg_hpt(u, v, w)
+    bind hu = cg_p("hu")
+    return [list_get(p, 0) + u * lift * hu, list_get(p, 1) + v * lift * hu, list_get(p, 2) + w * lift * hu]
+}
+fn cg_head_geom(segs, rings) {
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind p = cg_hpt(0.0, 1.0, 0.0)
+    bind vx = list_push(vx, list_get(p, 0)) bind vy = list_push(vy, list_get(p, 1)) bind vz = list_push(vz, list_get(p, 2))
+    bind j = 1.0
+    while j < rings {
+        bind ph = j / rings * 3.14159265359
+        bind vv = cos(ph) bind rr = sin(ph)
+        bind i = 0.0
+        while i < segs {
+            bind th = i / segs * 6.28318530718
+            bind p = cg_hpt(rr * sin(th), vv, rr * cos(th))
+            bind vx = list_push(vx, list_get(p, 0)) bind vy = list_push(vy, list_get(p, 1)) bind vz = list_push(vz, list_get(p, 2))
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind p = cg_hpt(0.0, 0.0 - 1.0, 0.0)
+    bind vx = list_push(vx, list_get(p, 0)) bind vy = list_push(vy, list_get(p, 1)) bind vz = list_push(vz, list_get(p, 2))
+    bind fi = list_new() bind fs = list_new() bind fc = list_new()
+    bind last = len(vx) - 1.0
+    bind i = 0.0
+    while i < segs {
+        bind i2 = (i + 1.0) % segs
+        bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0)
+        bind fi = list_push(fi, 0.0) bind fi = list_push(fi, 1.0 + i) bind fi = list_push(fi, 1.0 + i2)
+        bind i = i + 1.0
+    }
+    bind j = 1.0
+    while j < rings - 1.0 {
+        bind i = 0.0
+        while i < segs {
+            bind i2 = (i + 1.0) % segs
+            bind a = 1.0 + (j - 1.0) * segs + i bind b = 1.0 + (j - 1.0) * segs + i2
+            bind c = 1.0 + j * segs + i2 bind dd = 1.0 + j * segs + i
+            bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0)
+            bind fi = list_push(fi, a) bind fi = list_push(fi, dd) bind fi = list_push(fi, c) bind fi = list_push(fi, b)
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind base = 1.0 + (rings - 2.0) * segs
+    bind i = 0.0
+    while i < segs {
+        bind i2 = (i + 1.0) % segs
+        bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0)
+        bind fi = list_push(fi, base + i) bind fi = list_push(fi, last) bind fi = list_push(fi, base + i2)
+        bind i = i + 1.0
+    }
+    return [vx, vy, vz, fi, fs, fc]
+}
+# a band following the face surface: points at u = us[i], between v = lo[i] and hi[i], raised by `lift` (head units)
+fn cg_ribbon(us, lo, hi, lift) {
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind n = len(us)
+    bind i = 0.0
+    while i < n {
+        bind pa = cg_surf(list_get(us, i), list_get(lo, i), lift)
+        bind pb = cg_surf(list_get(us, i), list_get(hi, i), lift)
+        bind vx = list_push(vx, list_get(pa, 0)) bind vy = list_push(vy, list_get(pa, 1)) bind vz = list_push(vz, list_get(pa, 2))
+        bind vx = list_push(vx, list_get(pb, 0)) bind vy = list_push(vy, list_get(pb, 1)) bind vz = list_push(vz, list_get(pb, 2))
+        bind i = i + 1.0
+    }
+    bind fi = list_new() bind fs = list_new() bind fc = list_new()
+    bind i = 0.0
+    while i < n - 1.0 {
+        bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0)
+        bind fi = list_push(fi, i * 2.0) bind fi = list_push(fi, i * 2.0 + 2.0) bind fi = list_push(fi, i * 2.0 + 3.0) bind fi = list_push(fi, i * 2.0 + 1.0)
+        bind i = i + 1.0
+    }
+    return [vx, vy, vz, fi, fs, fc]
+}
+
+# ── body landmarks (metres) shared by the body builder, the rig and the tailor ────────────────────────────────────
+fn cg_land() {
+    bind hu = cg_p("hu")
+    bind crotch = cg_p("leg") * hu
+    bind shoulder_y = (cg_p("leg") + cg_p("torso")) * hu
+    bind chin = (cg_p("leg") + cg_p("torso") + cg_p("neck")) * hu
+    cg_put("y_crotch", crotch) cg_put("y_shoulder", shoulder_y) cg_put("y_chin", chin) cg_put("y_head", chin + 0.5 * hu)
+    cg_put("x_arm", cg_p("shoulder") * 0.88 * hu)
+    cg_put("y_arm", (cg_p("leg") + cg_p("torso") * 0.9) * hu)
+    cg_put("x_leg", cg_p("hip_w") * 0.52 * hu)
+    cg_put("y_ankle", 0.42 * cg_p("foot_h") * hu + 0.06 * hu)
+    cg_put("y_knee", cg_p("y_ankle") + (crotch - cg_p("y_ankle")) * 0.5)
+}
+# torso + neck rings, bottom to top: [y, rx, rz, ox, oz]
+fn cg_torso_rings() {
+    bind hu = cg_p("hu")
+    bind lg = cg_p("leg") bind tr = cg_p("torso") bind nk = cg_p("neck")
+    bind mus = cg_p("muscle") bind fat = cg_p("fat")
+    bind sw = cg_p("shoulder")
+    bind rings = list_new()
+    bind rings = list_push(rings, [(lg - 0.05 * tr) * hu, cg_p("hip_w") * 0.8 * hu * (1.0 + fat * 0.3), cg_p("hip_d") * 0.8 * hu * (1.0 + fat * 0.3), 0.0, 0.0])
+    bind rings = list_push(rings, [(lg + 0.10 * tr) * hu, cg_p("hip_w") * hu * (1.0 + fat * 0.3), cg_p("hip_d") * hu * (1.0 + fat * 0.3), 0.0, 0.0 - cg_p("butt") * 0.06 * hu])
+    bind rings = list_push(rings, [(lg + 0.42 * tr) * hu, cg_p("waist_w") * hu * (1.0 + fat * 0.45), cg_p("waist_d") * hu * (1.0 + fat * 0.55), 0.0, 0.0])
+    bind rings = list_push(rings, [(lg + 0.63 * tr) * hu, (cg_p("waist_w") + (sw * 0.8 - cg_p("waist_w")) * 0.5) * hu, cg_p("chest_d") * 0.95 * hu, 0.0, cg_p("chest_full") * 0.02 * hu])
+    bind rings = list_push(rings, [(lg + 0.80 * tr) * hu, sw * 0.8 * hu * (1.0 + mus * 0.12), cg_p("chest_d") * hu * (1.0 + cg_p("chest_full") * 0.3), 0.0, cg_p("chest_full") * 0.05 * hu])
+    bind rings = list_push(rings, [(lg + 0.94 * tr) * hu, sw * 0.72 * hu * (1.0 + mus * 0.15), cg_p("chest_d") * 0.82 * hu, 0.0, 0.0])
+    bind rings = list_push(rings, [(lg + tr) * hu, cg_p("neck_r") * 2.0 * hu * (1.0 + mus * 0.3), cg_p("neck_r") * 1.5 * hu, 0.0, 0.0])
+    bind rings = list_push(rings, [(lg + tr + 0.4 * nk) * hu, cg_p("neck_r") * 1.15 * hu, cg_p("neck_r") * 1.08 * hu, 0.0, 0.0])
+    bind rings = list_push(rings, [(lg + tr + nk) * hu + 0.12 * hu, cg_p("neck_r") * hu, cg_p("neck_r") * hu, 0.0, 0.02 * hu])
+    return rings
+}
+# leg rings bottom (ankle) to top, for the leg centred on x = 0
+fn cg_leg_rings() {
+    bind hu = cg_p("hu")
+    bind mus = cg_p("muscle")
+    bind ya = cg_p("y_ankle") bind yk = cg_p("y_knee") bind yc = cg_p("y_crotch")
+    bind sh = yk - ya bind th = yc - yk
+    bind tr = cg_p("thigh_r") * hu * (1.0 + mus * 0.12)
+    bind kr = cg_p("knee_r") * hu
+    bind rings = list_new()
+    bind rings = list_push(rings, [ya, cg_p("ankle_r") * hu, cg_p("ankle_r") * hu * 1.05, 0.0, 0.0])
+    bind rings = list_push(rings, [ya + 0.22 * sh, cg_p("ankle_r") * hu * 1.25, cg_p("ankle_r") * hu * 1.25, 0.0, 0.0])
+    bind rings = list_push(rings, [ya + 0.62 * sh, kr * 0.92 * cg_p("calf"), kr * 0.95 * cg_p("calf"), 0.0, 0.0 - kr * 0.1 * cg_p("calf")])
+    bind rings = list_push(rings, [yk, kr, kr * 1.02, 0.0, 0.0])
+    bind rings = list_push(rings, [yk + 0.45 * th, tr * 0.88, tr * 0.92, 0.0, 0.0])
+    bind rings = list_push(rings, [yc - 0.04 * hu, tr, tr * 1.02, 0.0, 0.0])
+    bind rings = list_push(rings, [yc + 0.2 * cg_p("torso") * hu, tr * 1.0, tr * 1.0, 0.0, 0.0])
+    return rings
+}
+fn cg_arm_rings() {
+    bind hu = cg_p("hu")
+    bind mus = cg_p("muscle")
+    bind big = cg_p("arm_r") * hu bind fr = cg_p("fore_r") * hu
+    bind ln = cg_p("arm") * hu
+    bind mf = 1.0 + mus * 0.15
+    bind rings = list_new()
+    bind rings = list_push(rings, [0.0 - 0.6 * big, big * 0.8, big * 0.8, 0.0, 0.0])
+    bind rings = list_push(rings, [0.0, big * 1.05 * mf, big * 1.05 * mf, 0.0, 0.0])
+    bind rings = list_push(rings, [0.12 * ln, big * 1.1 * mf, big * 1.08 * mf, 0.0, 0.0])
+    bind rings = list_push(rings, [0.3 * ln, big * 0.92 * mf, big * 0.92 * mf, 0.0, 0.0])
+    bind rings = list_push(rings, [0.47 * ln, fr * 1.12, fr * 1.12, 0.0, 0.0])
+    bind rings = list_push(rings, [0.6 * ln, fr * 1.15 * (1.0 + mus * 0.1), fr * 1.12, 0.0, 0.0])
+    bind rings = list_push(rings, [0.85 * ln, fr * 0.82, fr * 0.8, 0.0, 0.0])
+    bind rings = list_push(rings, [ln, fr * 0.66, fr * 0.64, 0.0, 0.0])
+    return rings
+}
+
+# ── building the body ───────────────────────────────────────────────────────────────────────────────────────────
+# ring bands -> one colour per band
+fn cg_band_cols(nrings, col) { return cg_rows(nrings - 1.0, col) }
+
+fn cg_hand_pieces(ps, side, skin, nseg) {
+    bind hu = cg_p("hu")
+    bind ln = cg_p("arm") * hu
+    bind hl = cg_p("hand") * hu bind hw = cg_p("hand_w") * hu
+    bind drop = cg_p("arm_drop") * 0.0174533
+    bind ang = 0.0 - side * (1.5707963 + drop)
+    bind mj = m_mul(m_trans(side * cg_p("x_arm"), cg_p("y_arm"), 0.0), m_rotz(ang))
+    bind part = "Hand" + sel(side < 0.0, ".R", ".L")
+    bind split = cg_p("fingers") > 0.5
+    bind rings = list_new()
+    bind rings = list_push(rings, [ln - 0.02 * hu, hw * 0.42, hw * 0.62, 0.0, 0.0])
+    bind rings = list_push(rings, [ln + 0.25 * hl, hw * 0.4, hw * 0.95, 0.0, 0.0])
+    if split {
+        bind rings = list_push(rings, [ln + 0.52 * hl, hw * 0.34, hw * 1.0, 0.0, 0.0])
+    } else {
+        bind rings = list_push(rings, [ln + 0.55 * hl, hw * 0.36, hw * 1.0, 0.0, 0.0])
+        bind rings = list_push(rings, [ln + 0.8 * hl, hw * 0.3, hw * 0.86, 0.0, 0.0])
+        bind rings = list_push(rings, [ln + hl, hw * 0.13, hw * 0.46, 0.0, 0.0])
+    }
+    bind lf = cg_loft(rings, nseg, false, true, cg_band_cols(len(rings), skin))
+    bind ps = cg_add(ps, part, list_get(lf, 0), list_get(lf, 1), mj)
+    bind y0 = ln + 0.52 * hl
+    if split {
+        bind k = 0.0
+        while k < 4.0 {
+            bind zc = (k - 1.5) / 1.5 * hw * 0.72
+            bind fl = cg_p("finger_len") * hl * (1.0 - 0.0 - abs(k - 1.5) * 0.1 - sel(k > 2.5, 0.12, 0.0))
+            bind fr = hw * 0.2
+            bind fring = list_new()
+            bind fring = list_push(fring, [y0 - 0.02 * hl, fr * 1.0, fr * 1.0, 0.0, zc])
+            bind fring = list_push(fring, [y0 + 0.4 * fl, fr * 0.88, fr * 0.95, 0.0, zc])
+            bind fring = list_push(fring, [y0 + 0.75 * fl, fr * 0.75, fr * 0.8, 0.0, zc])
+            bind fring = list_push(fring, [y0 + fl, fr * 0.45, fr * 0.5, 0.0, zc])
+            bind lf = cg_loft(fring, 8.0, false, true, cg_band_cols(len(fring), skin))
+            bind ps = cg_add(ps, part, list_get(lf, 0), list_get(lf, 1), mj)
+            bind k = k + 1.0
+        }
+    }
+    # thumb: on the front (+Z) edge, splayed outwards
+    bind tl = cg_p("thumb") * hl
+    bind tr = hw * 0.24
+    bind ty = ln + 0.12 * hl
+    bind tring = list_new()
+    bind tring = list_push(tring, [ty, tr * 1.1, tr * 1.1, 0.0, hw * 0.78])
+    bind tring = list_push(tring, [ty + 0.4 * tl, tr * 0.95, tr * 0.95, 0.0, hw * 1.05 + 0.1 * tl])
+    bind tring = list_push(tring, [ty + 0.75 * tl, tr * 0.8, tr * 0.8, 0.0, hw * 1.2 + 0.25 * tl])
+    bind tring = list_push(tring, [ty + tl, tr * 0.5, tr * 0.5, 0.0, hw * 1.3 + 0.4 * tl])
+    bind lf = cg_loft(tring, 8.0, false, true, cg_band_cols(len(tring), skin))
+    bind ps = cg_add(ps, part, list_get(lf, 0), list_get(lf, 1), mj)
+    return ps
+}
+
+fn cg_pieces() {
+    cg_land()
+    bind hu = cg_p("hu")
+    bind nseg = max(8.0, floor(cg_p("smooth")))
+    bind skin = cg_skin_col(cg_p("skin_tone"), cg_p("skin_hue"), cg_p("skin_tint"))
+    bind skin_dark = c_mix(skin, c_rgb(90.0, 40.0, 40.0), 0.35)
+    bind lip_col = c_mix(skin, c_rgb(190.0, 80.0, 90.0), 0.55)
+    bind hair_col = cg_hsv(cg_p("hair_hue"), cg_p("hair_sat"), cg_p("hair_val"))
+    bind I = m_ident()
+    bind ps = list_new()
+    # torso + neck
+    bind tr = cg_torso_rings()
+    bind lf = cg_loft(tr, nseg, true, false, cg_band_cols(len(tr), skin))
+    bind ps = cg_add(ps, "Torso", list_get(lf, 0), list_get(lf, 1), I)
+    bind side = 0.0 - 1.0
+    while side <= 1.0 {
+        bind sfx = sel(side < 0.0, ".R", ".L")
+        # legs
+        bind lr = cg_leg_rings()
+        bind lf = cg_loft(lr, nseg, true, false, cg_band_cols(len(lr), skin))
+        bind ps = cg_add(ps, "Leg" + sfx, list_get(lf, 0), list_get(lf, 1), m_trans(side * cg_p("x_leg"), 0.0, 0.0))
+        # feet (loft along Y, then turned to point along +Z)
+        bind fl = cg_p("foot_len") * hu bind fw = cg_p("foot_w") * hu * 0.5 bind fh = cg_p("foot_h") * hu
+        bind frs = list_new()
+        bind frs = list_push(frs, [0.0 - 0.22 * fl, fw * 0.8, fh * 0.5, 0.0, 0.0 - fh * 0.5])
+        bind frs = list_push(frs, [0.0, fw * 0.95, fh * 0.55, 0.0, 0.0 - fh * 0.55])
+        bind frs = list_push(frs, [0.3 * fl, fw * 1.0, fh * 0.42, 0.0, 0.0 - fh * 0.42])
+        bind frs = list_push(frs, [0.62 * fl, fw * 1.1, fh * 0.3, 0.0, 0.0 - fh * 0.3])
+        bind frs = list_push(frs, [0.88 * fl, fw * 0.92, fh * 0.2, 0.0, 0.0 - fh * 0.2])
+        bind frs = list_push(frs, [fl, fw * 0.45, fh * 0.1, 0.0, 0.0 - fh * 0.1])
+        bind lf = cg_loft(frs, nseg, true, true, cg_band_cols(len(frs), skin))
+        bind ps = cg_add(ps, "Foot" + sfx, list_get(lf, 0), list_get(lf, 1), m_mul(m_trans(side * cg_p("x_leg"), 0.0, 0.0), m_rotx(1.5707963)))
+        # arm
+        bind drop = cg_p("arm_drop") * 0.0174533
+        bind ar = cg_arm_rings()
+        bind lf = cg_loft(ar, nseg, true, false, cg_band_cols(len(ar), skin))
+        bind ps = cg_add(ps, "Arm" + sfx, list_get(lf, 0), list_get(lf, 1), m_mul(m_trans(side * cg_p("x_arm"), cg_p("y_arm"), 0.0), m_rotz(0.0 - side * (1.5707963 + drop))))
+        bind ps = cg_hand_pieces(ps, side, skin, 10.0)
+        # ear
+        bind el = cg_p("ear_len") * hu bind ew2 = cg_p("ear_w") * hu
+        bind pt = clampf(cg_p("ear_point"), 0.0, 1.0)
+        bind rd = [1.0, 1.15, 0.95, 0.55]
+        bind pd = [1.0, 0.85, 0.55, 0.1]
+        bind ers = list_new()
+        bind k = 0.0
+        while k < 4.0 {
+            bind rk = mx_lerp(list_get(rd, k), list_get(pd, k), pt)
+            bind ers = list_push(ers, [(k / 3.0) * el, ew2 * 0.5 * rk, ew2 * 0.3 * rk, 0.0, 0.0])
+            bind k = k + 1.0
+        }
+        bind ers = list_set(ers, 0.0, [0.0 - 0.03 * hu, ew2 * 0.45, ew2 * 0.3, 0.0, 0.0])
+        bind lf = cg_loft(ers, 10.0, true, true, cg_band_cols(len(ers), skin))
+        bind eang = 0.0 - side * (1.5707963 - cg_p("ear_angle") * 0.0174533)
+        bind ex0 = cg_p("head_w") * 0.5 * hu * 0.96
+        bind ps = cg_add(ps, "Ear" + sfx, list_get(lf, 0), list_get(lf, 1), m_mul(m_trans(side * ex0, cg_p("y_head") + cg_p("ear_h") * hu - 0.02 * hu, 0.0 - 0.05 * hu), m_rotz(eang)))
+        bind side = side + 2.0
+    }
+    # head (centred on the head centre)
+    bind hm = m_trans(0.0, cg_p("y_head"), 0.0)
+    bind hg = cg_head_geom(nseg * 2.0, floor(nseg * 1.4))
+    bind ps = cg_add(ps, "Head", hg, cg_flat(hg, skin), hm)
+    # blush: tinted faces on the cheeks
+    # eyes
+    bind er = cg_p("er") * hu
+    bind ev = cg_p("ev") bind eu = cg_p("eu")
+    bind decal = cg_p("eye_style") > 0.5
+    bind ex = er * cg_p("eshx") bind ey = er * cg_p("eshy")
+    bind ez = sel(decal, er * 0.22, er)
+    bind sclera = cg_hsv(40.0, 0.04, cg_p("sclera"))
+    bind iris_col = cg_hsv(cg_p("iris_hue"), cg_p("iris_sat"), cg_p("iris_val"))
+    bind limb_col = c_mix(iris_col, c_rgb(10.0, 10.0, 20.0), 0.55)
+    bind side = 0.0 - 1.0
+    while side <= 1.0 {
+        bind sfx = sel(side < 0.0, ".R", ".L")
+        bind su = side * eu
+        bind sp = cg_surf(su, ev, 0.0)
+        bind cz = list_get(sp, 2) + sel(decal, 0.0 - 0.004 * hu, 0.0 - er * (0.82 - cg_p("eye_depth")))
+        bind ec = m_mul(m_trans(list_get(sp, 0), list_get(sp, 1) + cg_p("y_head"), cz), m_rotz(side * cg_p("eye_tilt") * 0.0174533))
+        bind pe = "Eye" + sfx
+        bind sg = cg_ell(ex, ey, ez)
+        bind ps = cg_add(ps, pe, sg, cg_flat(sg, sclera), ec)
+        # iris sits on the eyeball front; its depth fills the gap where the ball curves away
+        bind irx = ex * cg_p("iris") * 1.05 bind iry = ey * cg_p("iris") * 1.05
+        bind irm = max(irx / ex, iry / ey)
+        bind drop = ez * (1.0 - sqrt(max(0.05, 1.0 - irm * irm)))
+        bind izr = drop + 0.004 * hu
+        bind ig = cg_ell(irx * 1.08, iry * 1.08, izr)
+        bind ps = cg_add(ps, pe, ig, cg_flat(ig, limb_col), m_mul(ec, m_trans(0.0, 0.0, ez - izr + 0.001 * hu)))
+        bind ig2 = cg_ell(irx, iry, izr)
+        bind ps = cg_add(ps, pe, ig2, cg_flat(ig2, iris_col), m_mul(ec, m_trans(0.0, 0.0, ez - izr + 0.0025 * hu)))
+        bind zf = ez + 0.0042 * hu
+        bind pp = cg_pupil_pts(cg_p("pupil_shape"), irx * cg_p("pupil_size") * 1.4, iry * cg_p("pupil_size") * 1.4)
+        bind pg = cg_patch(pp, zf)
+        bind ps = cg_add(ps, pe, pg, cg_flat(pg, c_rgb(8.0, 8.0, 14.0)), ec)
+        bind hs = (0.1 + cg_p("hilite") * 0.35) * min(irx, iry)
+        bind hg2 = cg_patch(cg_pupil_pts(0.0, hs, hs), zf + 0.0012 * hu)
+        bind ps = cg_add(ps, pe, hg2, cg_flat(hg2, c_rgb(255.0, 255.0, 255.0)), m_mul(ec, m_trans(irx * 0.32 * (0.0 - side) * (0.0 - 1.0), iry * 0.35, 0.0)))
+        # eyebrow ribbon above the eye
+        bind bn = 7.0
+        bind bu = list_new() bind blo = list_new() bind bhi = list_new()
+        bind bw = max(0.02, cg_p("brow_thick") * 0.04)
+        bind k = 0.0
+        while k < bn {
+            bind tt = k / (bn - 1.0)
+            bind uu = (eu - 0.2 * cg_p("eye_size") * 1.0 + tt * 0.4 * cg_p("eye_size") * 1.0) * side
+            bind arch = 4.0 * tt * (1.0 - tt)
+            bind vc = ev + cg_p("brow_h") + 0.06 * cg_p("eye_size") + cg_p("brow_arch") * arch + cg_p("brow_tilt") * (tt - 0.5) * 1.0 * 0.0 - cg_p("brow_tilt") * (0.5 - tt) * 1.0
+            bind bu = list_push(bu, uu) bind blo = list_push(blo, vc - bw * 0.5) bind bhi = list_push(bhi, vc + bw * 0.5)
+            bind k = k + 1.0
+        }
+        if side < 0.0 { bind bu = list_reverse_nums(bu) bind blo = list_reverse_nums(blo) bind bhi = list_reverse_nums(bhi) }
+        if cg_p("brow_thick") > 0.05 {
+            bind bg = cg_ribbon(bu, blo, bhi, 0.004)
+            bind ps = cg_add(ps, "Brow", bg, cg_flat(bg, c_mix(hair_col, c_rgb(30.0, 20.0, 15.0), 0.35)), hm)
+        }
+        bind side = side + 2.0
+    }
+    # mouth line + lips
+    bind mv = cg_p("mv") bind mw = cg_p("mouth_w")
+    bind mu = list_new() bind mlo = list_new() bind mhi = list_new()
+    bind ulo = list_new() bind uhi = list_new() bind llo = list_new() bind lhi = list_new()
+    bind k = 0.0
+    while k < 9.0 {
+        bind tt = (k / 8.0) * 2.0 - 1.0
+        bind vc = mv + cg_p("smile") * 0.12 * tt * tt
+        bind pinch = sqrt(max(0.0, 1.0 - tt * tt * 0.85))
+        bind mu = list_push(mu, tt * mw)
+        bind mlo = list_push(mlo, vc - 0.006) bind mhi = list_push(mhi, vc + 0.006)
+        bind ulo = list_push(ulo, vc + 0.006) bind uhi = list_push(uhi, vc + 0.006 + 0.045 * pinch * (0.4 + cg_p("lip_full") * 0.6))
+        bind llo = list_push(llo, vc - 0.006 - 0.055 * pinch * (0.4 + cg_p("lip_full") * 0.6)) bind lhi = list_push(lhi, vc - 0.006)
+        bind k = k + 1.0
+    }
+    bind mg = cg_ribbon(mu, mlo, mhi, 0.003)
+    bind ps = cg_add(ps, "Mouth", mg, cg_flat(mg, skin_dark), hm)
+    if cg_p("lip_full") > 0.12 {
+        bind lg1 = cg_ribbon(mu, ulo, uhi, 0.002 + cg_p("lip_full") * 0.012)
+        bind ps = cg_add(ps, "Mouth", lg1, cg_flat(lg1, lip_col), hm)
+        bind lg2 = cg_ribbon(mu, llo, lhi, 0.002 + cg_p("lip_full") * 0.014)
+        bind ps = cg_add(ps, "Mouth", lg2, cg_flat(lg2, lip_col), hm)
+    }
+    bind ps = cg_hair_pieces(ps, hair_col, hm, nseg)
+    return ps
+}
+fn list_reverse_nums(l) {
+    bind out = list_new()
+    bind i = len(l) - 1.0
+    while i >= 0.0 { bind out = list_push(out, list_get(l, i)) bind i = i - 1.0 }
+    return out
+}
+
+fn cg_hair_pieces(ps, hair_col, hm, nseg) {
+    bind style = floor(cg_p("hair_style"))
+    if style < 0.5 { return ps }
+    bind hu = cg_p("hu")
+    bind segs = nseg * 2.0 bind rings = floor(nseg * 1.4)
+    # cap: the upper skull shell (open at the hairline), pushed out a little
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind grid = list_new()
+    bind j = 1.0
+    while j < rings {
+        bind ph = j / rings * 3.14159265359
+        bind vv = cos(ph) bind rr = sin(ph)
+        bind i = 0.0
+        while i < segs {
+            bind th = i / segs * 6.28318530718
+            bind u = rr * sin(th) bind w = rr * cos(th)
+            bind p = cg_hpt(u, vv, w)
+            bind push = 0.03 * hu + 0.02 * hu * max(0.0, 0.0 - w)
+            bind vx = list_push(vx, list_get(p, 0) + u * push) bind vy = list_push(vy, list_get(p, 1) + vv * push) bind vz = list_push(vz, list_get(p, 2) + w * push)
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind p = cg_hpt(0.0, 1.0, 0.0)
+    bind vx = list_push(vx, list_get(p, 0)) bind vy = list_push(vy, list_get(p, 1) + 0.03 * hu) bind vz = list_push(vz, list_get(p, 2))
+    bind pole = len(vx) - 1.0
+    bind fi = list_new() bind fs = list_new() bind fc = list_new()
+    bind i = 0.0
+    while i < segs {
+        bind i2 = (i + 1.0) % segs
+        bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 3.0)
+        bind fi = list_push(fi, pole) bind fi = list_push(fi, i) bind fi = list_push(fi, i2)
+        bind i = i + 1.0
+    }
+    bind j = 1.0
+    while j < rings - 1.0 {
+        bind vv = cos((j + 0.5) / rings * 3.14159265359)
+        bind i = 0.0
+        while i < segs {
+            bind i2 = (i + 1.0) % segs
+            bind th = (i + 0.5) / segs * 6.28318530718
+            bind w = cos(th) * sin((j + 0.5) / rings * 3.14159265359)
+            # hairline: high on the forehead, low at the back
+            bind hl = 0.28 - 0.5 * cg_sm(0.3, 0.0 - 0.3, w)
+            if vv > hl {
+                bind a = (j - 1.0) * segs + i bind b = (j - 1.0) * segs + i2 bind c = j * segs + i2 bind dd = j * segs + i
+                bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0)
+                bind fi = list_push(fi, a) bind fi = list_push(fi, dd) bind fi = list_push(fi, c) bind fi = list_push(fi, b)
+            }
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind cap = [vx, vy, vz, fi, fs, fc]
+    bind ps = cg_add(ps, "Hair", cap, cg_flat(cap, hair_col), hm)
+    bind hy = cg_p("y_head")
+    if style == 2.0 {
+        # WW-style bang tufts over the forehead
+        bind t = 0.0
+        while t < 3.0 {
+            bind tx = (t - 1.0) * 0.17 * cg_p("head_w") * hu
+            bind tf = gn_xform(pr_cone(8.0, 0.045 * hu, 0.0, 0.2 * hu * cg_p("hair_len"), 1.0), m_mul(m_trans(tx, 0.2 * hu, 0.4 * cg_p("head_d") * hu), m_rotx(0.0 - 2.7)))
+            bind ps = cg_add(ps, "Hair", tf, cg_flat(tf, hair_col), hm)
+            bind t = t + 1.0
+        }
+    }
+    if style == 3.0 {
+        # long hair falling behind the head and shoulders
+        bind hl2 = cg_p("hair_len") * hu
+        bind rr2 = list_new()
+        bind rr2 = list_push(rr2, [0.25 * hu, cg_p("head_w") * 0.46 * hu, cg_p("head_d") * 0.3 * hu, 0.0, 0.0 - 0.34 * hu])
+        bind rr2 = list_push(rr2, [0.0, cg_p("head_w") * 0.5 * hu, cg_p("head_d") * 0.32 * hu, 0.0, 0.0 - 0.4 * hu])
+        bind rr2 = list_push(rr2, [0.0 - 0.4 * hl2, cg_p("head_w") * 0.5 * hu, cg_p("head_d") * 0.26 * hu, 0.0, 0.0 - 0.4 * hu])
+        bind rr2 = list_push(rr2, [0.0 - 0.9 * hl2, cg_p("head_w") * 0.42 * hu, cg_p("head_d") * 0.2 * hu, 0.0, 0.0 - 0.36 * hu])
+        bind rr2 = list_push(rr2, [0.0 - 1.1 * hl2, cg_p("head_w") * 0.15 * hu, cg_p("head_d") * 0.1 * hu, 0.0, 0.0 - 0.34 * hu])
+        bind lf = cg_loft(rr2, 14.0, false, true, cg_band_cols(len(rr2), hair_col))
+        bind ps = cg_add(ps, "Hair", list_get(lf, 0), list_get(lf, 1), hm)
+    }
+    if style == 4.0 {
+        bind t = 0.0
+        while t < 7.0 {
+            bind an = (t / 7.0) * 6.28318530718
+            bind sp = gn_xform(pr_cone(7.0, 0.07 * hu, 0.0, 0.34 * hu * cg_p("hair_len"), 1.0), m_mul(m_trans(sin(an) * 0.26 * cg_p("head_w") * hu, 0.43 * hu, cos(an) * 0.2 * cg_p("head_d") * hu - 0.05 * hu), m_mul(m_roty(an), m_rotx(0.0 - 0.7))))
+            bind ps = cg_add(ps, "Hair", sp, cg_flat(sp, hair_col), hm)
+            bind t = t + 1.0
+        }
+        bind sp2 = gn_xform(pr_cone(7.0, 0.09 * hu, 0.0, 0.4 * hu * cg_p("hair_len"), 1.0), m_trans(0.0, 0.5 * hu, 0.0))
+        bind ps = cg_add(ps, "Hair", sp2, cg_flat(sp2, hair_col), hm)
+    }
+    return ps
+}
+
+# ── assembling objects ──────────────────────────────────────────────────────────────────────────────────────────
+fn cg_obj(name, g, fcol, col, layer) {
+    bind o = me_add_object(name, list_get(g, 0), list_get(g, 1), list_get(g, 2), list_get(g, 3), list_get(g, 4), list_get(g, 5))
+    st_set(mk(o, "px"), st_get("cursor_x", 0.0)) st_set(mk(o, "py"), st_get("cursor_y", 0.0)) st_set(mk(o, "pz"), st_get("cursor_z", 0.0))
+    st_set(mk(o, "col"), col)
+    st_set(mk(o, "layer"), layer)
+    st_set(mk(o, "fcol"), fcol)
+    uv_box(o)
+    mo_recalc(o)
+    if st_get("pv_build", 0.0) > 0.5 {
+        # dialog preview object: drawn only in the preview pane, never selected, removed when the dialog closes
+        st_set(mk(o, "pv"), 1.0) st_set(mk(o, "osel"), 0.0)
+        st_set("pv_ids", list_push(st_get("pv_ids", []), o))
+    }
+    return o
+}
+# pieces = [part, geometry, face colours]; groups them by part (or into one object) and creates the objects
+fn cg_assemble(ps, separate, merged_name, tailored) {
+    bind names = list_new() bind groups = list_new() bind gcols = list_new()
+    bind i = 0.0
+    while i < len(ps) {
+        bind pc = list_get(ps, i)
+        bind nm = merged_name
+        if separate { bind nm = list_get(pc, 0) }
+        bind gi = 0.0 - 1.0
+        bind k = 0.0
+        while k < len(names) { if list_get(names, k) == nm { bind gi = k } bind k = k + 1.0 }
+        if gi < 0.0 {
+            bind names = list_push(names, nm) bind groups = list_push(groups, gn_empty()) bind gcols = list_push(gcols, list_new())
+            bind gi = len(names) - 1.0
+        }
+        bind g = list_get(pc, 1)
+        bind cl = list_get(gcols, gi)
+        bind fcl = list_get(pc, 2)
+        bind q = 0.0
+        while q < len(fcl) { bind cl = list_push(cl, list_get(fcl, q)) bind q = q + 1.0 }
+        bind groups = list_set(groups, gi, gn_merge(list_get(groups, gi), g))
+        bind gcols = list_set(gcols, gi, cl)
+        bind i = i + 1.0
+    }
+    bind first = 0.0 - 1.0
+    bind j = 0.0
+    while j < len(names) {
+        bind o = cg_obj(list_get(names, j), list_get(groups, j), list_get(gcols, j), c_rgb(230.0, 190.0, 160.0), sel(tailored, tl_layer(list_get(names, j)), 0.0))
+        if first < 0.0 { bind first = o }
+        bind j = j + 1.0
+    }
+    return first
+}
+
+fn cg_make_body(v) {
+    me_undo_push()
+    cg_resolve(v)
+    bind ps = cg_pieces()
+    bind sep = cg_p("sep") > 0.5
+    bind first = cg_assemble(ps, sep, "Character", false)
+    me_select_object(first, false)
+    v3_frame(true)
+    st_set("cg_built", 1.0)
+    st_set("status", "Base body generated (" + num_str(floor(cg_p("height") * 100.0 + 0.5) / 100.0) + " m, " + num_str(floor((cg_p("leg") + cg_p("torso") + cg_p("neck") + 1.0) * 10.0 + 0.5) / 10.0) + " heads tall) - Generate > Tailor to dress it")
+    if cg_p("rig") < 0.5 { return first }
+    if sep { return first }
+    cg_rig(first)
+    return first
+}
+
+fn cg_rig(o) {
+    bind hu = cg_p("hu")
+    bind cr = cg_p("y_crotch") bind sy = cg_p("y_shoulder") bind ch = cg_p("y_chin")
+    bind b_hips = rg_push_bone(o, "Hips", 0.0 - 1.0, [0.0, cr, 0.0], [0.0, cr + (sy - cr) * 0.3, 0.0])
+    bind b_spine = rg_push_bone(o, "Spine", b_hips, [0.0, cr + (sy - cr) * 0.3, 0.0], [0.0, cr + (sy - cr) * 0.65, 0.0])
+    bind b_chest = rg_push_bone(o, "Chest", b_spine, [0.0, cr + (sy - cr) * 0.65, 0.0], [0.0, sy, 0.0])
+    bind b_neck = rg_push_bone(o, "Neck", b_chest, [0.0, sy, 0.0], [0.0, ch, 0.0])
+    bind b_head = rg_push_bone(o, "Head", b_neck, [0.0, ch, 0.0], [0.0, ch + hu, 0.0])
+    bind side = 0.0 - 1.0
+    while side <= 1.0 {
+        bind sfx = sel(side < 0.0, ".R", ".L")
+        bind drop = cg_p("arm_drop") * 0.0174533
+        bind dx = cos(drop) * side bind dy = 0.0 - sin(drop)
+        bind jx = side * cg_p("x_arm") bind jy = cg_p("y_arm")
+        bind ln = cg_p("arm") * hu bind hl = cg_p("hand") * hu
+        bind b_sh = rg_push_bone(o, "Shoulder" + sfx, b_chest, [0.0, sy - 0.1 * hu, 0.0], [jx, jy, 0.0])
+        bind b_ua = rg_push_bone(o, "UpperArm" + sfx, b_sh, [jx, jy, 0.0], [jx + dx * ln * 0.47, jy + dy * ln * 0.47, 0.0])
+        bind b_la = rg_push_bone(o, "Forearm" + sfx, b_ua, [jx + dx * ln * 0.47, jy + dy * ln * 0.47, 0.0], [jx + dx * ln, jy + dy * ln, 0.0])
+        bind b_hd = rg_push_bone(o, "Hand" + sfx, b_la, [jx + dx * ln, jy + dy * ln, 0.0], [jx + dx * (ln + hl), jy + dy * (ln + hl), 0.0])
+        bind lx = side * cg_p("x_leg")
+        bind b_th = rg_push_bone(o, "Thigh" + sfx, b_hips, [lx, cr, 0.0], [lx, cg_p("y_knee"), 0.0])
+        bind b_sn = rg_push_bone(o, "Shin" + sfx, b_th, [lx, cg_p("y_knee"), 0.0], [lx, cg_p("y_ankle"), 0.0])
+        bind b_ft = rg_push_bone(o, "Foot" + sfx, b_sn, [lx, cg_p("y_ankle"), 0.0], [lx, 0.05 * hu, cg_p("foot_len") * hu * 0.85])
+        bind side = side + 2.0
+    }
+    st_set(mk(o, "bound"), 1.0)
+    st_set(mk(o, "wb"), me_wb_resize([], me_nverts(o)))
+    st_set("sel_o", o)
+    st_set("aw_pow", 6.0) st_set("aw_env", 0.1) st_set("aw_max", 4.0) st_set("aw_smooth", 1.0) st_set("aw_cut", 0.03)
+    rg_auto_weights()
+    bind n = st_get("undo_n", 0.0)
+    if n > 0.5 { st_set("undo_n", n - 1.0) }
+    st_set("status", "Base body rigged: " + num_str(rg_count(o)) + " bones with auto weights")
+}
+
+# ── live preview inside the dialog ──────────────────────────────────────────────────────────────────────────────
+# The preview is a set of real (hidden-from-the-scene) objects flagged "pv": v3_ids() keeps them out of the main viewport and
+# draws only them inside the preview pane. Building one runs the same code as Generate, so what you see is what you get.
+# The cg_* measurement values are saved first and put back on close, so a cancelled preview never changes what the tailor
+# fits.
+fn cg_state_keys() {
+    bind tb = cg_table()
+    bind ks = ["hu", "ev", "eu", "nt", "mv", "eshx", "eshy", "er", "y_crotch", "y_shoulder", "y_chin", "y_head", "x_arm", "y_arm", "x_leg", "y_ankle", "y_knee"]
+    bind i = 0.0
+    while i < len(tb) { bind ks = list_push(ks, list_get(list_get(tb, i), 0)) bind i = i + 1.0 }
+    return ks
+}
+fn pv_begin() {
+    if len(st_get("pv_snap", [])) > 0.5 { return 0.0 }
+    bind ks = cg_state_keys()
+    bind snap = list_new()
+    bind i = 0.0
+    while i < len(ks) { bind snap = list_push(snap, cg_p(list_get(ks, i))) bind i = i + 1.0 }
+    st_set("pv_snap", snap)
+    bind ids = me_ids()
+    bind sv = list_new()
+    bind i = 0.0
+    while i < len(ids) { bind o = list_get(ids, i) bind sv = list_push(sv, o) bind sv = list_push(sv, st_get(mk(o, "osel"), 0.0)) bind i = i + 1.0 }
+    st_set("pv_sel", sv)
+    st_set("pv_active", st_get("sel_o", 0.0 - 1.0))
+    st_set("pv_dirty_flag", st_get("dirty", 0.0))
+}
+fn pv_remove_objs() {
+    bind ids = st_get("pv_ids", [])
+    st_set("pv_ids", [])
+    bind i = 0.0
+    while i < len(ids) { me_remove(list_get(ids, i)) bind i = i + 1.0 }
+}
+# drop the preview objects and restore the selection, the dirty flag and the body measurements (safe to call any time)
+fn pv_clear() {
+    pv_remove_objs()
+    bind snap = st_get("pv_snap", [])
+    if len(snap) < 0.5 { return 0.0 }
+    st_set("pv_snap", [])
+    bind ks = cg_state_keys()
+    bind i = 0.0
+    while i < len(ks) { cg_put(list_get(ks, i), list_get(snap, i)) bind i = i + 1.0 }
+    pv_restore_sel()
+    st_set("pv_dirty", 0.0)
+}
+# put the scene selection and dirty flag back as they were when the dialog opened (building a preview object selects it)
+fn pv_restore_sel() {
+    bind sv = st_get("pv_sel", [])
+    bind i = 0.0
+    while i < len(sv) {
+        if me_exists(list_get(sv, i)) { st_set(mk(list_get(sv, i), "osel"), list_get(sv, i + 1.0)) }
+        bind i = i + 2.0
+    }
+    bind a = st_get("pv_active", 0.0 - 1.0)
+    if me_exists(a) { st_set("sel_o", a) }
+    st_set("dirty", st_get("pv_dirty_flag", 0.0))
+}
+fn pv_build() {
+    pv_begin()
+    pv_remove_objs()
+    bind kind = st_get("pm_kind", "")
+    bind v = st_get("pm_vals", [])
+    st_set("pv_build", 1.0)
+    if kind == "cg.body" {
+        cg_resolve(v)
+        # the preview is always one merged mesh and a bit coarser than the final detail, to stay quick
+        cg_put("smooth", min(cg_p("smooth"), 14.0))
+        cg_assemble(cg_pieces(), false, "Preview", false)
+    }
+    if kind == "cg.tailor" {
+        # the body the clothes are cut for (from the saved measurements), then the garments
+        cg_put("smooth", min(cg_p("smooth"), 14.0))
+        cg_assemble(cg_pieces(), false, "PreviewBody", false)
+        tl_resolve(v)
+        cg_assemble(tl_pieces(), true, "Clothing", true)
+    }
+    st_set("pv_build", 0.0)
+    pv_restore_sel()
+    st_set("pv_dirty", 0.0)
+}
+# draw the preview objects in a pane with their own turntable camera; the main camera is put back afterwards
+fn pv_draw(x, y, w, h) {
+    px_rect(x, y, w, h, C_BG_VIEW)
+    px_outline(x, y, w, h, C_POPUP_LINE)
+    if len(st_get("pv_ids", [])) < 0.5 {
+        g_text_c(x + w * 0.5, y + h * 0.5 - 6.0, 12.0, C_TEXT_DIM, "Preview builds when a slider is released")
+        return 0.0
+    }
+    # input: drag to orbit, wheel to zoom
+    bind hot = u_hot(x, y, w, h)
+    if hot && u_pressed() { st_set("pv_drag", 1.0) }
+    if !u_down() { st_set("pv_drag", 0.0) }
+    bind dragging = st_get("pv_drag", 0.0) > 0.5
+    if dragging {
+        st_set("pv_yaw", st_get("pv_yaw", 0.45) + (u_mx() - st_get("pv_lmx", u_mx())) * 0.012)
+        st_set("pv_pitch", clampf(st_get("pv_pitch", 0.12) + (u_my() - st_get("pv_lmy", u_my())) * 0.008, 0.0 - 1.2, 1.2))
+    } else if st_get("pv_spin", 1.0) > 0.5 {
+        st_set("pv_yaw", st_get("pv_yaw", 0.45) + st_get("dt", 0.016) * 0.7)
+    }
+    st_set("pv_lmx", u_mx()) st_set("pv_lmy", u_my())
+    if hot && abs(u_scroll()) > 0.01 { st_set("pv_zoom", clampf(st_get("pv_zoom", 1.0) * (1.0 - u_scroll() * 0.1), 0.35, 2.5)) }
+    bind hu = cg_p("hu")
+    bind closeup = st_get("pv_view", 0.0) > 0.5
+    bind aspect = w / h
+    bind tn = mx_tan(mx_rad(st_get("cam_fov", 50.0)) * 0.5)
+    bind ty = cg_p("height") * 0.5
+    bind half_span = cg_p("x_arm") + cos(cg_p("arm_drop") * 0.0174533) * (cg_p("arm") + cg_p("hand")) * hu
+    bind dist = max(cg_p("height") * 0.6 / tn, half_span * 1.08 / (tn * aspect))
+    if closeup { bind ty = cg_p("y_head") bind dist = hu * 2.0 / tn / min(1.0, aspect * 1.2) }
+    # remember the main camera
+    bind sy = st_get("cam_yaw", 0.0) bind sp = st_get("cam_pitch", 0.0) bind sd = st_get("cam_dist", 7.0)
+    bind stx = st_get("cam_tx", 0.0) bind sty = st_get("cam_ty", 0.0) bind stz = st_get("cam_tz", 0.0)
+    bind spp = st_get("cam_persp", 1.0)
+    bind vx0 = st_get("v3_x", 0.0) bind vy0 = st_get("v3_y", 0.0) bind vw0 = st_get("v3_w", 100.0) bind vh0 = st_get("v3_h", 100.0)
+    st_set("cam_yaw", st_get("pv_yaw", 0.45)) st_set("cam_pitch", st_get("pv_pitch", 0.12)) st_set("cam_dist", dist * st_get("pv_zoom", 1.0))
+    st_set("cam_tx", 0.0) st_set("cam_ty", ty) st_set("cam_tz", 0.0) st_set("cam_persp", 1.0)
+    st_set("pv_draw", 1.0)
+    u_clip(x + 1.0, y + 1.0, w - 2.0, h - 2.0)
+    v3_update_camera(x, y, w, h)
+    v3_project_all()
+    v3_draw_objects()
+    u_unclip()
+    st_set("pv_draw", 0.0)
+    st_set("cam_yaw", sy) st_set("cam_pitch", sp) st_set("cam_dist", sd)
+    st_set("cam_tx", stx) st_set("cam_ty", sty) st_set("cam_tz", stz) st_set("cam_persp", spp)
+    v3_update_camera(vx0, vy0, vw0, vh0)
+}
+
+# ── dialogs ─────────────────────────────────────────────────────────────────────────────────────────────────────
+fn cg_open(kind) {
+    if kind == "body" {
+        bind tb = cg_table()
+        bind names = list_new() bind vals = list_new() bind mins = list_new() bind maxs = list_new() bind decs = list_new() bind tabof = list_new()
+        bind i = 0.0
+        while i < len(tb) {
+            bind r = list_get(tb, i)
+            bind names = list_push(names, list_get(r, 1)) bind vals = list_push(vals, list_get(r, 7))
+            bind mins = list_push(mins, list_get(r, 3)) bind maxs = list_push(maxs, list_get(r, 4)) bind decs = list_push(decs, list_get(r, 5))
+            bind tabof = list_push(tabof, list_get(r, 6))
+            bind i = i + 1.0
+        }
+        st_set("pm_live", 0.0)
+        params_open("Character: base body (nude)", "cg.body", names, vals, mins, maxs, decs)
+        params_tabs(cg_tabs(), tabof)
+        params_presets(cg_preset_names(), 1.0)
+        return 0.0
+    }
+    if kind == "tailor" { tl_open() return 0.0 }
+    st_set("status", "Unknown character tool " + kind)
+}
+fn cg_make(kind, v) {
+    if kind == "body" { return cg_make_body(v) }
+    if kind == "tailor" { return tl_make(v) }
+    return 0.0 - 1.0
+}
+
+# ━━━ the tailor: garments cut to the measurements of the last generated base body ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# "walk in, ask for a suit": every garment is a shell lofted around the body's own cross-sections (torso, arm, leg and foot
+# rings) pushed out by the fit ease + cloth thickness, so it follows whatever body the generator produced. Each garment is
+# its own object (Tunic, Sleeve.L, Trousers, Boot.R, Belt, Cape, Hat ...) with per-face colours (hem trims, dye gradient).
+# Presets (Outfit) set the base value of every parameter; dialog values replace them (-1 = keep the preset value).
+
+fn tl_p(k) { return st_get("tl_" + k, 0.0) }
+fn tl_pb(k, v) { st_set("tlb_" + k, v) }
+fn tl_tabs() { return ["Outfit", "Top", "Legs", "Extras", "Colour"] }
+# [key, label, kind, min, max, decimals, tab, default adjustment, base value]; kind "s" = replace the preset (-1 keeps it)
+fn tl_table() {
+    return [
+        ["outfit", "Outfit 0 hero 1 commoner 2 robe 3 armor 4 imp 5 custom", "x", 0.0, 5.0, 0.0, 0.0, 0.0, 0.0],
+        ["ease", "Fit ease in cm (0 skin tight, -1 preset)", "s", 0.0 - 1.0, 8.0, 1.0, 0.0, 0.0 - 1.0, 1.5],
+        ["thick", "Cloth thickness in cm (-1 preset)", "s", 0.0 - 1.0, 4.0, 1.0, 0.0, 0.0 - 1.0, 0.5],
+        ["trim_w", "Trim band width (-1 preset)", "s", 0.0 - 1.0, 3.0, 1.0, 0.0, 0.0 - 1.0, 1.0],
+        ["gradient", "Dye gradient to the hem (-1 preset)", "s", 0.0 - 1.0, 1.0, 2.0, 0.0, 0.0 - 1.0, 0.0],
+        ["top", "Top 0 none 1 tunic 2 shirt 3 robe 4 armor", "s", 0.0 - 1.0, 4.0, 0.0, 1.0, 0.0 - 1.0, 1.0],
+        ["hem", "Hem length: 0 waist .. 1 ankle", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.38],
+        ["hem_flare", "Hem flare", "s", 0.0 - 1.0, 1.5, 2.0, 1.0, 0.0 - 1.0, 0.22],
+        ["cinch", "Waist cinch", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.0],
+        ["sleeve", "Sleeve length: 0 none .. 1 wrist", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.3],
+        ["sleeve_w", "Sleeve looseness", "s", 0.0 - 1.0, 1.5, 2.0, 1.0, 0.0 - 1.0, 0.1],
+        ["cuff", "Cuff flare", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.0],
+        ["collar", "Collar height", "s", 0.0 - 1.0, 0.6, 2.0, 1.0, 0.0 - 1.0, 0.1],
+        ["collar_flare", "Collar flare", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.0],
+        ["belt", "Belt 0 / 1", "s", 0.0 - 1.0, 1.0, 0.0, 1.0, 0.0 - 1.0, 1.0],
+        ["belt_w", "Belt width", "s", 0.0 - 1.0, 3.0, 2.0, 1.0, 0.0 - 1.0, 1.0],
+        ["buckle", "Buckle size", "s", 0.0 - 1.0, 2.0, 2.0, 1.0, 0.0 - 1.0, 1.0],
+        ["plate", "Breastplate 0 / 1", "s", 0.0 - 1.0, 1.0, 0.0, 1.0, 0.0 - 1.0, 0.0],
+        ["pauldron", "Pauldron size", "s", 0.0 - 1.0, 2.0, 2.0, 1.0, 0.0 - 1.0, 0.0],
+        ["skirt", "Skirt / kilt length (0 none)", "s", 0.0 - 1.0, 1.0, 2.0, 1.0, 0.0 - 1.0, 0.0],
+        ["pants", "Trousers 0 none 1 pants 2 shorts 3 leggings", "s", 0.0 - 1.0, 3.0, 0.0, 2.0, 0.0 - 1.0, 3.0],
+        ["pant_len", "Trouser length: 0 hip .. 1 ankle", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 1.0],
+        ["pant_flare", "Leg flare", "s", 0.0 - 1.0, 1.5, 2.0, 2.0, 0.0 - 1.0, 0.0],
+        ["boots", "Boots 0 none 1 boots 2 shoes", "s", 0.0 - 1.0, 2.0, 0.0, 2.0, 0.0 - 1.0, 1.0],
+        ["boot_h", "Boot height: 0 ankle .. 1 knee", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 0.4],
+        ["boot_cuff", "Boot cuff flare", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 0.3],
+        ["toe", "Toe length", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 0.12],
+        ["toe_curl", "Toe curl", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 0.1],
+        ["sole", "Sole thickness", "s", 0.0 - 1.0, 1.0, 2.0, 2.0, 0.0 - 1.0, 0.25],
+        ["cape", "Cape 0 / 1", "s", 0.0 - 1.0, 1.0, 0.0, 3.0, 0.0 - 1.0, 0.0],
+        ["cape_len", "Cape length", "s", 0.0 - 1.0, 1.0, 2.0, 3.0, 0.0 - 1.0, 0.7],
+        ["cape_w", "Cape width", "s", 0.0 - 1.0, 1.5, 2.0, 3.0, 0.0 - 1.0, 0.8],
+        ["cape_flare", "Cape flare", "s", 0.0 - 1.0, 1.5, 2.0, 3.0, 0.0 - 1.0, 0.5],
+        ["hat", "Hat 0 none 1 cap 2 hood 3 circlet 4 helmet", "s", 0.0 - 1.0, 4.0, 0.0, 3.0, 0.0 - 1.0, 1.0],
+        ["hat_h", "Hat height", "s", 0.0 - 1.0, 3.0, 2.0, 3.0, 0.0 - 1.0, 1.4],
+        ["hat_droop", "Hat droop", "s", 0.0 - 1.0, 0.95, 2.0, 3.0, 0.0 - 1.0, 0.7],
+        ["gloves", "Gloves 0 none 1 wrist 2 gauntlet", "s", 0.0 - 1.0, 2.0, 0.0, 3.0, 0.0 - 1.0, 0.0],
+        ["glove_len", "Glove length", "s", 0.0 - 1.0, 1.0, 2.0, 3.0, 0.0 - 1.0, 0.3],
+        ["scarf", "Scarf 0 / 1", "s", 0.0 - 1.0, 1.0, 0.0, 3.0, 0.0 - 1.0, 0.0],
+        ["scarf_len", "Scarf tail length", "s", 0.0 - 1.0, 1.0, 2.0, 3.0, 0.0 - 1.0, 0.6],
+        ["main_hue", "Main cloth hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 118.0],
+        ["main_sat", "Main cloth saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.65],
+        ["main_val", "Main cloth brightness", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.6],
+        ["trim_hue", "Trim hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 45.0],
+        ["trim_sat", "Trim saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.7],
+        ["trim_val", "Trim brightness", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.85],
+        ["under_hue", "Trousers hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 60.0],
+        ["under_sat", "Trousers saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.05],
+        ["under_val", "Trousers brightness", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.95],
+        ["boot_hue", "Boot hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 28.0],
+        ["boot_sat", "Boot saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.6],
+        ["boot_val", "Boot brightness", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.45],
+        ["belt_hue", "Belt hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 25.0],
+        ["belt_sat", "Belt saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.6],
+        ["belt_val", "Belt brightness", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.38],
+        ["metal_val", "Metal brightness (buckle, plates)", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.85],
+        ["metal_hue", "Metal tint hue (deg)", "s", 0.0 - 1.0, 360.0, 0.0, 4.0, 0.0 - 1.0, 48.0],
+        ["metal_sat", "Metal tint saturation", "s", 0.0 - 1.0, 1.0, 2.0, 4.0, 0.0 - 1.0, 0.55]
+    ]
+}
+fn tl_preset(p) {
+    if p == 1.0 {
+        # commoner: long-sleeved shirt, straight trousers, low shoes
+        tl_pb("top", 2.0) tl_pb("hem", 0.14) tl_pb("hem_flare", 0.0) tl_pb("sleeve", 1.0) tl_pb("sleeve_w", 0.15) tl_pb("collar", 0.05) tl_pb("belt", 1.0)
+        tl_pb("pants", 1.0) tl_pb("pant_len", 1.0) tl_pb("boots", 2.0) tl_pb("boot_h", 0.0) tl_pb("toe", 0.05) tl_pb("toe_curl", 0.0) tl_pb("hat", 0.0)
+        tl_pb("main_hue", 40.0) tl_pb("main_sat", 0.25) tl_pb("main_val", 0.85) tl_pb("trim_hue", 200.0) tl_pb("trim_sat", 0.5) tl_pb("trim_val", 0.5)
+        tl_pb("under_hue", 215.0) tl_pb("under_sat", 0.45) tl_pb("under_val", 0.42) tl_pb("ease", 2.5) tl_pb("trim_w", 0.5)
+    }
+    if p == 2.0 {
+        # royal robe: floor-length, wide sleeves, sash, short cape and a circlet
+        tl_pb("top", 3.0) tl_pb("hem", 0.97) tl_pb("hem_flare", 0.55) tl_pb("sleeve", 1.0) tl_pb("sleeve_w", 0.7) tl_pb("cuff", 0.5) tl_pb("collar", 0.3) tl_pb("collar_flare", 0.4)
+        tl_pb("belt", 1.0) tl_pb("belt_w", 1.6) tl_pb("pants", 0.0) tl_pb("boots", 2.0) tl_pb("boot_h", 0.0) tl_pb("cape", 1.0) tl_pb("cape_len", 0.85) tl_pb("cape_w", 0.9)
+        tl_pb("hat", 3.0) tl_pb("main_hue", 275.0) tl_pb("main_sat", 0.65) tl_pb("main_val", 0.5) tl_pb("trim_hue", 46.0) tl_pb("trim_sat", 0.75) tl_pb("trim_val", 0.9)
+        tl_pb("ease", 3.0) tl_pb("trim_w", 1.6) tl_pb("gradient", 0.35) tl_pb("belt_hue", 46.0) tl_pb("belt_sat", 0.7) tl_pb("belt_val", 0.85)
+    }
+    if p == 3.0 {
+        # armor: breastplate, pauldrons, gauntlets, tassets, tall boots, helmet, cape
+        tl_pb("top", 4.0) tl_pb("hem", 0.22) tl_pb("hem_flare", 0.18) tl_pb("sleeve", 0.45) tl_pb("sleeve_w", 0.05) tl_pb("plate", 1.0) tl_pb("pauldron", 1.0)
+        tl_pb("belt", 1.0) tl_pb("belt_w", 1.3) tl_pb("pants", 1.0) tl_pb("pant_len", 1.0) tl_pb("boots", 1.0) tl_pb("boot_h", 0.7) tl_pb("boot_cuff", 0.5)
+        tl_pb("gloves", 2.0) tl_pb("glove_len", 0.55) tl_pb("hat", 4.0) tl_pb("cape", 1.0) tl_pb("cape_len", 0.6)
+        tl_pb("main_hue", 355.0) tl_pb("main_sat", 0.75) tl_pb("main_val", 0.5) tl_pb("trim_hue", 45.0) tl_pb("trim_sat", 0.2) tl_pb("trim_val", 0.7)
+        tl_pb("under_hue", 220.0) tl_pb("under_sat", 0.3) tl_pb("under_val", 0.25) tl_pb("metal_val", 0.78) tl_pb("metal_sat", 0.12) tl_pb("ease", 2.0)
+    }
+    if p == 4.0 {
+        # imp wrap: cropped top, shorts, scarf, small pauldrons, no hat
+        tl_pb("top", 2.0) tl_pb("hem", 0.0) tl_pb("hem_flare", 0.0) tl_pb("sleeve", 0.0) tl_pb("collar", 0.0) tl_pb("belt", 1.0) tl_pb("pants", 2.0) tl_pb("pant_len", 0.35)
+        tl_pb("boots", 0.0) tl_pb("hat", 0.0) tl_pb("scarf", 1.0) tl_pb("pauldron", 0.45) tl_pb("main_hue", 275.0) tl_pb("main_sat", 0.2) tl_pb("main_val", 0.18)
+        tl_pb("trim_hue", 28.0) tl_pb("trim_sat", 0.9) tl_pb("trim_val", 0.95) tl_pb("under_hue", 275.0) tl_pb("under_sat", 0.2) tl_pb("under_val", 0.15) tl_pb("ease", 0.8)
+    }
+}
+fn tl_resolve(v) {
+    bind tb = tl_table()
+    bind i = 0.0
+    while i < len(tb) { bind r = list_get(tb, i) tl_pb(list_get(r, 0), list_get(r, 8)) bind i = i + 1.0 }
+    tl_preset(floor(list_get(v, 0)))
+    bind i = 0.0
+    while i < len(tb) {
+        bind r = list_get(tb, i)
+        bind k = list_get(r, 0) bind kind = list_get(r, 2)
+        bind out = st_get("tlb_" + k, 0.0)
+        bind adj = list_get(v, i)
+        if kind == "s" { if adj > 0.0 - 0.5 { bind out = adj } }
+        if kind == "x" { bind out = adj }
+        st_set("tl_" + k, out)
+        bind i = i + 1.0
+    }
+}
+
+# ── cutting helpers ─────────────────────────────────────────────────────────────────────────────────────────────
+# the body's cross-section [rx, rz, ox, oz] at height / position y along a ring list (linear, clamped at the ends)
+fn cg_ring_at(rings, y) {
+    bind n = len(rings)
+    bind r0 = list_get(rings, 0)
+    if y <= list_get(r0, 0) { return [list_get(r0, 1), list_get(r0, 2), list_get(r0, 3), list_get(r0, 4)] }
+    bind j = 0.0
+    while j < n - 1.0 {
+        bind ra = list_get(rings, j) bind rb = list_get(rings, j + 1.0)
+        if y <= list_get(rb, 0) {
+            bind t = (y - list_get(ra, 0)) / max(0.0001, list_get(rb, 0) - list_get(ra, 0))
+            return [mx_lerp(list_get(ra, 1), list_get(rb, 1), t), mx_lerp(list_get(ra, 2), list_get(rb, 2), t), mx_lerp(list_get(ra, 3), list_get(rb, 3), t), mx_lerp(list_get(ra, 4), list_get(rb, 4), t)]
+        }
+        bind j = j + 1.0
+    }
+    bind rl = list_get(rings, n - 1.0)
+    return [list_get(rl, 1), list_get(rl, 2), list_get(rl, 3), list_get(rl, 4)]
+}
+# like cg_loft but only an arc of each ring (capes, hoods); `dbl` also adds the reversed side so it shows from both sides
+fn cg_curtain(rings, n, a0, a1, rowcols, dbl) {
+    bind nr = len(rings)
+    bind vx = list_new() bind vy = list_new() bind vz = list_new()
+    bind j = 0.0
+    while j < nr {
+        bind rg = list_get(rings, j)
+        bind i = 0.0
+        while i <= n {
+            bind an = a0 + (a1 - a0) * i / n
+            bind vx = list_push(vx, list_get(rg, 3) + cos(an) * list_get(rg, 1)) bind vy = list_push(vy, list_get(rg, 0)) bind vz = list_push(vz, list_get(rg, 4) + sin(an) * list_get(rg, 2))
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    bind fi = list_new() bind fs = list_new() bind fc = list_new() bind fcol = list_new()
+    bind w = n + 1.0
+    bind j = 0.0
+    while j < nr - 1.0 {
+        bind i = 0.0
+        while i < n {
+            bind a = j * w + i bind b = j * w + i + 1.0 bind c = (j + 1.0) * w + i + 1.0 bind d = (j + 1.0) * w + i
+            bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0) bind fcol = list_push(fcol, list_get(rowcols, j))
+            bind fi = list_push(fi, a) bind fi = list_push(fi, d) bind fi = list_push(fi, c) bind fi = list_push(fi, b)
+            if dbl {
+                bind fs = list_push(fs, len(fi)) bind fc = list_push(fc, 4.0) bind fcol = list_push(fcol, list_get(rowcols, j))
+                bind fi = list_push(fi, a) bind fi = list_push(fi, b) bind fi = list_push(fi, c) bind fi = list_push(fi, d)
+            }
+            bind i = i + 1.0
+        }
+        bind j = j + 1.0
+    }
+    return [[vx, vy, vz, fi, fs, fc], fcol]
+}
+# colours of the bands of a garment: trim band at the bottom (rows 0..), dye gradient darkening towards the hem
+fn tl_rows(nrings, main, trim, low_trim, top_trim, grad) {
+    bind out = list_new()
+    bind nb = nrings - 1.0
+    bind j = 0.0
+    while j < nb {
+        bind t = j / max(1.0, nb - 1.0)
+        bind c = c_tint(main, 1.0 - grad * 0.6 * (1.0 - t))
+        if j < low_trim { bind c = trim }
+        if j >= nb - top_trim { bind c = trim }
+        bind out = list_push(out, c)
+        bind j = j + 1.0
+    }
+    return out
+}
+fn tl_hsv(k) { return cg_hsv(tl_p(k + "_hue"), tl_p(k + "_sat"), tl_p(k + "_val")) }
+
+# a tube around a ring list between y0 and y1 (n rings), inflated by `ease` (+ `spread` growing along the tube)
+fn tl_tube_rings(src, y0, y1, nr, ease, spread, flare_end) {
+    bind rings = list_new()
+    bind k = 0.0
+    while k < nr {
+        bind t = k / (nr - 1.0)
+        bind y = mx_lerp(y0, y1, t)
+        bind r = cg_ring_at(src, y)
+        bind grow = ease + spread * t + flare_end * t * t * t
+        bind rings = list_push(rings, [y, list_get(r, 0) + grow, list_get(r, 1) + grow, list_get(r, 2), list_get(r, 3)])
+        bind k = k + 1.0
+    }
+    return rings
+}
+
+fn tl_pieces() {
+    bind hu = cg_p("hu")
+    bind nseg = max(10.0, floor(cg_p("smooth")))
+    bind cm = 0.01
+    bind ease = tl_p("ease") * cm + tl_p("thick") * cm
+    bind main = tl_hsv("main") bind trim = tl_hsv("trim") bind under = tl_hsv("under")
+    bind bootc = tl_hsv("boot") bind beltc = tl_hsv("belt")
+    bind metal = c_mix(cg_hsv(tl_p("metal_hue"), tl_p("metal_sat"), tl_p("metal_val")), c_rgb(255.0, 255.0, 255.0), 0.12)
+    bind trimw = max(0.0, tl_p("trim_w"))
+    bind tbands = floor(trimw * 0.9 + 0.5)
+    bind grad = tl_p("gradient")
+    bind I = m_ident()
+    bind ps = list_new()
+    bind tr = cg_torso_rings()
+    bind lr = cg_leg_rings()
+    bind ar = cg_arm_rings()
+    bind yw = (cg_p("leg") + 0.42 * cg_p("torso")) * hu
+    bind ysh = cg_p("y_shoulder") bind ycr = cg_p("y_crotch") bind ya = cg_p("y_ankle") bind yk = cg_p("y_knee")
+    bind top = floor(tl_p("top"))
+    bind ang_drop = cg_p("arm_drop") * 0.0174533
+    # ── top: tunic / shirt / robe / armour cloth ────────────────────────────────────────────────────────────────
+    if top > 0.5 {
+        bind yh = mx_lerp(yw, ya + 0.06 * hu, clampf(tl_p("hem"), 0.0, 1.0))
+        bind nlow = max(2.0, ceil((yw - yh) / (0.3 * hu)))
+        bind rings = list_new()
+        bind k = 0.0
+        while k <= nlow {
+            bind t = k / nlow
+            bind y = mx_lerp(yh, yw, t)
+            bind r = cg_ring_at(tr, y)
+            bind f = 1.0 - t
+            bind fl = tl_p("hem_flare") * hu * 0.85 * pow(f, 1.2)
+            bind rings = list_push(rings, [y, list_get(r, 0) + ease + fl, list_get(r, 1) + ease + fl * 0.85, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        # waist cinch pulls the waist ring in
+        bind wi = len(rings) - 1.0
+        bind rw = list_get(rings, wi)
+        bind rings = list_set(rings, wi, [list_get(rw, 0), list_get(rw, 1) * (1.0 - tl_p("cinch") * 0.12), list_get(rw, 2) * (1.0 - tl_p("cinch") * 0.12), list_get(rw, 3), list_get(rw, 4)])
+        bind j = 3.0
+        while j <= 6.0 {
+            bind br = list_get(tr, j)
+            bind rings = list_push(rings, [list_get(br, 0), list_get(br, 1) + ease, list_get(br, 2) + ease, list_get(br, 3), list_get(br, 4)])
+            bind j = j + 1.0
+        }
+        bind nr7 = list_get(tr, 7)
+        bind nbase = cg_p("neck_r") * hu
+        bind rings = list_push(rings, [list_get(nr7, 0), list_get(nr7, 1) + ease * 0.6, list_get(nr7, 2) + ease * 0.6, 0.0, 0.0])
+        bind ch = tl_p("collar") * hu
+        if ch > 0.002 {
+            bind rings = list_push(rings, [ysh + ch * 0.5, nbase * 1.18 + ease + tl_p("collar_flare") * hu * 0.05, nbase * 1.14 + ease + tl_p("collar_flare") * hu * 0.05, 0.0, 0.0])
+            bind rings = list_push(rings, [ysh + ch, nbase * 1.2 + ease + tl_p("collar_flare") * hu * 0.18, nbase * 1.15 + ease + tl_p("collar_flare") * hu * 0.18, 0.0, 0.0])
+        }
+        bind nrg = len(rings)
+        bind lf = cg_loft(rings, nseg, false, false, tl_rows(nrg, main, trim, tbands, sel(ch > 0.002, 1.0, 0.0), grad))
+        bind ps = cg_add(ps, sel(top == 3.0, "Robe", sel(top == 2.0, "Shirt", sel(top == 4.0, "Surcoat", "Tunic"))), list_get(lf, 0), list_get(lf, 1), I)
+    }
+    # ── sleeves ──────────────────────────────────────────────────────────────────────────────────────────────────
+    if tl_p("sleeve") > 0.02 {
+        bind ln = cg_p("arm") * hu
+        bind sl = clampf(tl_p("sleeve"), 0.0, 1.0)
+        bind side = 0.0 - 1.0
+        while side <= 1.0 {
+            bind sfx = sel(side < 0.0, ".R", ".L")
+            bind rg2 = tl_tube_rings(ar, 0.0, sl * ln, 6.0, ease, tl_p("sleeve_w") * hu * 0.35, tl_p("cuff") * hu * 0.5)
+            bind lf = cg_loft(rg2, nseg, false, false, tl_rows(len(rg2), main, trim, 0.0, sel(tbands > 0.5, 1.0, 0.0), grad * 0.0))
+            bind ps = cg_add(ps, "Sleeve" + sfx, list_get(lf, 0), list_get(lf, 1), m_mul(m_trans(side * cg_p("x_arm"), cg_p("y_arm"), 0.0), m_rotz(0.0 - side * (1.5707963 + ang_drop))))
+            bind side = side + 2.0
+        }
+    }
+    # ── belt ─────────────────────────────────────────────────────────────────────────────────────────────────────
+    if tl_p("belt") > 0.5 {
+        bind bw = 0.045 * hu * max(0.2, tl_p("belt_w"))
+        bind rb0 = cg_ring_at(tr, yw - bw)
+        bind rb1 = cg_ring_at(tr, yw + bw)
+        bind be = ease + 0.006 * hu
+        bind bring = list_new()
+        bind bring = list_push(bring, [yw - bw, list_get(rb0, 0) + be, list_get(rb0, 1) + be, list_get(rb0, 2), list_get(rb0, 3)])
+        bind bring = list_push(bring, [yw + bw, list_get(rb1, 0) + be, list_get(rb1, 1) + be, list_get(rb1, 2), list_get(rb1, 3)])
+        bind lf = cg_loft(bring, nseg, false, false, tl_rows(2.0, beltc, beltc, 0.0, 0.0, 0.0))
+        bind ps = cg_add(ps, "Belt", list_get(lf, 0), list_get(lf, 1), I)
+        bind bs = 0.07 * hu * tl_p("buckle")
+        if bs > 0.001 {
+            bind bz = list_get(rb0, 3) + list_get(rb0, 1) + be
+            bind bk = gn_box(0.0, yw, bz, bs, bs * 0.9, bs * 0.25)
+            bind ps = cg_add(ps, "Belt", bk, cg_flat(bk, metal), I)
+        }
+    }
+    # ── skirt / kilt ─────────────────────────────────────────────────────────────────────────────────────────────
+    if tl_p("skirt") > 0.02 {
+        bind yh = mx_lerp(yw, ya + 0.1 * hu, clampf(tl_p("skirt"), 0.0, 1.0))
+        bind sring = list_new()
+        bind k = 0.0
+        while k < 6.0 {
+            bind t = k / 5.0
+            bind y = mx_lerp(yh, yw, t)
+            bind r = cg_ring_at(tr, y)
+            bind fl = 0.35 * hu * (1.0 - t) * (1.0 - t)
+            bind sring = list_push(sring, [y, list_get(r, 0) + ease + fl + 0.01 * hu, list_get(r, 1) + ease + fl * 0.9 + 0.01 * hu, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        bind lf = cg_loft(sring, nseg, false, false, tl_rows(6.0, main, trim, tbands, 0.0, grad))
+        bind ps = cg_add(ps, "Skirt", list_get(lf, 0), list_get(lf, 1), I)
+    }
+    # ── trousers ─────────────────────────────────────────────────────────────────────────────────────────────────
+    bind pk = floor(tl_p("pants"))
+    if pk > 0.5 {
+        bind pe = ease * sel(pk == 3.0, 0.35, 1.0) + sel(pk == 3.0, 0.0, 0.004 * hu)
+        bind pl = clampf(tl_p("pant_len"), 0.0, 1.0)
+        bind yend = mx_lerp(ycr - 0.02 * hu, ya + 0.02 * hu, pl)
+        if pk == 2.0 { bind yend = mx_lerp(ycr - 0.02 * hu, yk, pl) }
+        bind hip = list_new()
+        bind k = 0.0
+        while k < 4.0 {
+            bind t = k / 3.0
+            bind y = mx_lerp(ycr - 0.06 * hu, yw + 0.02 * hu, t)
+            bind r = cg_ring_at(tr, y)
+            bind hip = list_push(hip, [y, list_get(r, 0) + pe, list_get(r, 1) + pe, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        bind lf = cg_loft(hip, nseg, false, false, tl_rows(4.0, under, trim, 0.0, 0.0, 0.0))
+        bind ps = cg_add(ps, "Trousers", list_get(lf, 0), list_get(lf, 1), I)
+        bind side = 0.0 - 1.0
+        while side <= 1.0 {
+            bind sfx = sel(side < 0.0, ".R", ".L")
+            bind lg = tl_tube_rings(lr, yend, ycr + 0.08 * hu, 7.0, pe, 0.0, tl_p("pant_flare") * hu * 0.5)
+            bind lf = cg_loft(lg, nseg, false, false, tl_rows(len(lg), under, trim, sel(pk == 2.0, 1.0, 0.0), 0.0, 0.0))
+            bind ps = cg_add(ps, "Trousers", list_get(lf, 0), list_get(lf, 1), m_trans(side * cg_p("x_leg"), 0.0, 0.0))
+            bind side = side + 2.0
+        }
+    }
+    # ── boots / shoes ────────────────────────────────────────────────────────────────────────────────────────────
+    bind bk = floor(tl_p("boots"))
+    if bk > 0.5 {
+        bind be = ease * 0.9 + 0.006 * hu
+        bind yb = mx_lerp(ya, yk, clampf(tl_p("boot_h"), 0.0, 1.0))
+        if bk == 2.0 { bind yb = ya + 0.02 * hu }
+        bind fl = cg_p("foot_len") * hu bind fw = cg_p("foot_w") * hu * 0.5 bind fh = cg_p("foot_h") * hu
+        bind toe = tl_p("toe") * hu bind curl = tl_p("toe_curl") * hu
+        bind side = 0.0 - 1.0
+        while side <= 1.0 {
+            bind sfx = sel(side < 0.0, ".R", ".L")
+            if yb > ya + 0.03 * hu {
+                bind sh = tl_tube_rings(lr, 0.0 + 0.01 * hu, yb, 5.0, be, 0.0, tl_p("boot_cuff") * hu * 0.35)
+                bind lf = cg_loft(sh, nseg, false, false, tl_rows(len(sh), bootc, trim, 0.0, sel(tbands > 0.5, 1.0, 0.0), 0.0))
+                bind ps = cg_add(ps, "Boot" + sfx, list_get(lf, 0), list_get(lf, 1), m_trans(side * cg_p("x_leg"), 0.0, 0.0))
+            }
+            # foot shell: the body's foot rings pushed out, toe extended and curled
+            bind frs = list_new()
+            bind frs = list_push(frs, [0.0 - 0.24 * fl, fw * 0.8 + be, fh * 0.5 + be, 0.0, 0.0 - (fh * 0.5 + be)])
+            bind frs = list_push(frs, [0.0, fw * 0.95 + be, fh * 0.55 + be, 0.0, 0.0 - (fh * 0.55 + be)])
+            bind frs = list_push(frs, [0.3 * fl, fw * 1.0 + be, fh * 0.42 + be, 0.0, 0.0 - (fh * 0.42 + be)])
+            bind frs = list_push(frs, [0.62 * fl, fw * 1.1 + be, fh * 0.3 + be, 0.0, 0.0 - (fh * 0.3 + be)])
+            bind frs = list_push(frs, [0.9 * fl + 0.4 * toe, fw * 0.95 + be, fh * 0.22 + be, 0.0, 0.0 - (fh * 0.22 + be) - curl * 0.3])
+            bind frs = list_push(frs, [fl + toe, fw * 0.55 + be, fh * 0.14 + be, 0.0, 0.0 - (fh * 0.14 + be) - curl])
+            bind lf = cg_loft(frs, nseg, true, true, tl_rows(len(frs), bootc, bootc, 0.0, 0.0, 0.0))
+            bind fm = m_mul(m_trans(side * cg_p("x_leg"), 0.0, 0.0), m_rotx(1.5707963))
+            bind ps = cg_add(ps, "Boot" + sfx, list_get(lf, 0), list_get(lf, 1), fm)
+            # sole: a thin dark slab under the foot
+            if tl_p("sole") > 0.01 {
+                bind st = tl_p("sole") * 0.04 * hu
+                bind srs = list_new()
+                bind srs = list_push(srs, [0.0 - 0.24 * fl, fw * 0.8 + be * 1.2, st * 0.5, 0.0, 0.0 - st * 0.5])
+                bind srs = list_push(srs, [0.3 * fl, fw * 1.0 + be * 1.2, st * 0.5, 0.0, 0.0 - st * 0.5])
+                bind srs = list_push(srs, [0.62 * fl, fw * 1.1 + be * 1.2, st * 0.5, 0.0, 0.0 - st * 0.5])
+                bind srs = list_push(srs, [fl + toe, fw * 0.55 + be * 1.2, st * 0.5, 0.0, 0.0 - st * 0.5 - curl])
+                bind lf = cg_loft(srs, nseg, true, true, tl_rows(4.0, c_tint(bootc, 0.45), bootc, 0.0, 0.0, 0.0))
+                bind ps = cg_add(ps, "Boot" + sfx, list_get(lf, 0), list_get(lf, 1), fm)
+            }
+            bind side = side + 2.0
+        }
+    }
+    # ── gloves / gauntlets: a cuff over the forearm ─────────────────────────────────────────────────────────────
+    if tl_p("gloves") > 0.5 {
+        bind ln = cg_p("arm") * hu
+        bind gl = clampf(tl_p("glove_len"), 0.05, 0.9)
+        bind side = 0.0 - 1.0
+        while side <= 1.0 {
+            bind sfx = sel(side < 0.0, ".R", ".L")
+            bind g2 = tl_tube_rings(ar, ln * (1.0 - gl), ln * 0.99, 4.0, ease * 0.8 + 0.004 * hu, 0.0, sel(tl_p("gloves") > 1.5, 0.0, 0.0))
+            bind lf = cg_loft(g2, nseg, false, false, tl_rows(len(g2), sel(tl_p("gloves") > 1.5, metal, bootc), trim, 0.0, 0.0, 0.0))
+            bind ps = cg_add(ps, "Glove" + sfx, list_get(lf, 0), list_get(lf, 1), m_mul(m_trans(side * cg_p("x_arm"), cg_p("y_arm"), 0.0), m_rotz(0.0 - side * (1.5707963 + ang_drop))))
+            bind side = side + 2.0
+        }
+    }
+    # ── breastplate, pauldrons ──────────────────────────────────────────────────────────────────────────────────
+    if tl_p("plate") > 0.5 {
+        bind pr = list_new()
+        bind k = 0.0
+        while k < 5.0 {
+            bind t = k / 4.0
+            bind y = mx_lerp(yw + 0.03 * hu, ysh - 0.03 * hu, t)
+            bind r = cg_ring_at(tr, y)
+            bind pe = ease + 0.014 * hu + 0.03 * hu * sin(t * 3.14159)
+            bind pr = list_push(pr, [y, list_get(r, 0) + pe, list_get(r, 1) + pe, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        bind lf = cg_loft(pr, nseg, false, false, tl_rows(5.0, metal, trim, 0.0, 1.0, 0.0))
+        bind ps = cg_add(ps, "Plate", list_get(lf, 0), list_get(lf, 1), I)
+    }
+    if tl_p("pauldron") > 0.02 {
+        bind pz = tl_p("pauldron") * cg_p("arm_r") * hu * 1.9
+        bind side = 0.0 - 1.0
+        while side <= 1.0 {
+            bind sfx = sel(side < 0.0, ".R", ".L")
+            bind pg = gn_xform(pr_sphere(14.0, 8.0, 1.0), m_mul(m_trans(side * (cg_p("x_arm") + 0.02 * hu), cg_p("y_arm") + cg_p("arm_r") * hu * 0.35, 0.0), m_scale(pz * 1.15, pz * 0.7, pz)))
+            bind ps = cg_add(ps, "Pauldron" + sfx, pg, cg_flat(pg, metal), I)
+            bind side = side + 2.0
+        }
+    }
+    # ── scarf ────────────────────────────────────────────────────────────────────────────────────────────────────
+    if tl_p("scarf") > 0.5 {
+        bind nb2 = cg_p("neck_r") * hu
+        bind sc = list_new()
+        bind sc = list_push(sc, [ysh + 0.02 * hu, nb2 * 1.55, nb2 * 1.45, 0.0, 0.0])
+        bind sc = list_push(sc, [ysh + 0.16 * hu, nb2 * 1.5, nb2 * 1.4, 0.0, 0.0])
+        bind sc = list_push(sc, [ysh + 0.3 * hu, nb2 * 1.35, nb2 * 1.28, 0.0, 0.0])
+        bind lf = cg_loft(sc, nseg, false, false, tl_rows(3.0, trim, trim, 0.0, 0.0, 0.0))
+        bind ps = cg_add(ps, "Scarf", list_get(lf, 0), list_get(lf, 1), I)
+        bind tail = list_new()
+        bind k = 0.0
+        while k < 7.0 {
+            bind t = k / 6.0
+            bind y = ysh + 0.05 * hu - t * tl_p("scarf_len") * 2.0 * hu
+            bind r = cg_ring_at(tr, y)
+            bind tail = list_push(tail, [y, list_get(r, 0) + ease + 0.03 * hu + 0.1 * hu * t, list_get(r, 1) + ease + 0.03 * hu + 0.1 * hu * t, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        bind cf = cg_curtain(tail, 4.0, 1.34 * 3.14159, 1.66 * 3.14159, tl_rows(7.0, trim, main, 0.0, 1.0, 0.0), true)
+        bind ps = cg_add(ps, "Scarf", list_get(cf, 0), list_get(cf, 1), I)
+    }
+    # ── cape ─────────────────────────────────────────────────────────────────────────────────────────────────────
+    if tl_p("cape") > 0.5 {
+        bind cp = list_new()
+        bind clen = tl_p("cape_len") * (ysh - ya + 0.05 * hu)
+        bind k = 0.0
+        while k < 9.0 {
+            bind t = k / 8.0
+            bind y = ysh - 0.02 * hu - t * clen
+            bind r = cg_ring_at(tr, y)
+            bind cp = list_push(cp, [y, list_get(r, 0) + ease + 0.03 * hu + tl_p("cape_flare") * hu * 0.9 * t, list_get(r, 1) + ease + 0.03 * hu + tl_p("cape_flare") * hu * 0.7 * t, list_get(r, 2), list_get(r, 3)])
+            bind k = k + 1.0
+        }
+        bind half = clampf(tl_p("cape_w"), 0.2, 1.4) * 0.34 * 3.14159
+        bind cf = cg_curtain(cp, 14.0, 1.5 * 3.14159 - half, 1.5 * 3.14159 + half, tl_rows(9.0, main, trim, 0.0, 1.0, grad), true)
+        bind ps = cg_add(ps, "Cape", list_get(cf, 0), list_get(cf, 1), I)
+    }
+    # ── hats ─────────────────────────────────────────────────────────────────────────────────────────────────────
+    bind hk = floor(tl_p("hat"))
+    if hk > 0.5 {
+        bind yh = cg_p("y_head")
+        bind hrx = cg_p("head_w") * 0.5 * hu * 1.05 + ease * 0.5 bind hrz = cg_p("head_d") * 0.5 * hu * 1.05 + ease * 0.5 bind hry = 0.5 * hu * 1.03
+        bind hr = list_new()
+        bind v0 = 0.0 - 0.05
+        if hk == 4.0 { bind v0 = 0.0 - 0.3 }
+        if hk == 3.0 { bind v0 = 0.3 }
+        bind vtop = 0.985
+        if hk == 1.0 { bind vtop = 0.5 }
+        bind kk = 0.0
+        while kk < 8.0 {
+            bind tt = kk / 7.0
+            bind vv = mx_lerp(v0, vtop, tt)
+            bind rr = sqrt(max(0.0, 1.0 - vv * vv))
+            if hk == 3.0 { bind rr = rr * 1.0 + 0.0 }
+            bind hr = list_push(hr, [yh + vv * hry, hrx * max(0.05, rr), hrz * max(0.05, rr), 0.0, 0.0 - 0.02 * hu * max(0.0, 1.0 - tt)])
+            bind kk = kk + 1.0
+        }
+        if hk == 1.0 {
+            # pointed cap: a cone continued from the crown, leaning back and drooping
+            bind crown = yh + 0.5 * hry
+            bind hh = tl_p("hat_h") * hu
+            bind dr = clampf(tl_p("hat_droop"), 0.0, 0.95)
+            bind c2 = 1.0
+            while c2 <= 6.0 {
+                bind tt = c2 / 6.0
+                bind rad = (1.0 - tt) * sqrt(1.0 - 0.25) + 0.04
+                bind hr = list_push(hr, [crown + hh * tt * (1.0 - 0.5 * dr * tt), hrx * rad, hrz * rad, 0.0, 0.0 - hh * 0.55 * dr * tt * tt - 0.02 * hu * tt])
+                bind c2 = c2 + 1.0
+            }
+        }
+        if hk == 3.0 {
+            bind hr = list_new()
+            bind hr = list_push(hr, [yh + 0.3 * hry, hrx * 0.96, hrz * 0.96, 0.0, 0.0])
+            bind hr = list_push(hr, [yh + 0.38 * hry, hrx * 0.95, hrz * 0.95, 0.0, 0.0])
+        }
+        bind rc = tl_rows(len(hr), sel(hk == 3.0 || hk == 4.0, metal, main), trim, sel(hk == 1.0, 1.0, 0.0), 0.0, 0.0)
+        bind lf = cg_loft(hr, nseg * 1.2, false, hk != 3.0, rc)
+        bind ps = cg_add(ps, sel(hk == 1.0, "Cap", sel(hk == 2.0, "Hood", sel(hk == 3.0, "Circlet", "Helmet"))), list_get(lf, 0), list_get(lf, 1), I)
+        if hk == 2.0 {
+            # hood: a curtain around the back of the head and neck, open at the face
+            bind hd = list_new()
+            bind kk = 0.0
+            while kk < 6.0 {
+                bind tt = kk / 5.0
+                bind y = mx_lerp(ysh - 0.06 * hu, yh + 0.2 * hry, tt)
+                bind rx2 = mx_lerp(cg_p("neck_r") * hu * 2.2, hrx * 1.12, pow(tt, 0.6))
+                bind rz2 = mx_lerp(cg_p("neck_r") * hu * 1.8, hrz * 1.12, pow(tt, 0.6))
+                bind hd = list_push(hd, [y, rx2 + ease, rz2 + ease, 0.0, 0.0 - 0.05 * hu * tt])
+                bind kk = kk + 1.0
+            }
+            bind cf = cg_curtain(hd, 14.0, 0.82 * 3.14159, 2.18 * 3.14159, tl_rows(6.0, main, trim, 0.0, 1.0, 0.0), true)
+            bind ps = cg_add(ps, "Hood", list_get(cf, 0), list_get(cf, 1), I)
+        }
+        if hk == 3.0 {
+            bind gem = cg_ell(0.035 * hu, 0.045 * hu, 0.02 * hu)
+            bind ps = cg_add(ps, "Circlet", gem, cg_flat(gem, c_rgb(210.0, 40.0, 70.0)), m_trans(0.0, yh + 0.34 * hry, hrz * 0.95))
+        }
+    }
+    return ps
+}
+fn list_reverse_rings(l) {
+    bind out = list_new()
+    bind i = len(l) - 1.0
+    while i >= 0.0 { bind out = list_push(out, list_get(l, i)) bind i = i - 1.0 }
+    return out
+}
+
+fn tl_open() {
+    if cg_p("hu") < 0.0001 {
+        st_set("status", "Generate a base body first (Generate > Character Base Body), then open the tailor")
+        return 0.0
+    }
+    bind tb = tl_table()
+    bind names = list_new() bind vals = list_new() bind mins = list_new() bind maxs = list_new() bind decs = list_new() bind tabof = list_new()
+    bind i = 0.0
+    while i < len(tb) {
+        bind r = list_get(tb, i)
+        bind names = list_push(names, list_get(r, 1)) bind vals = list_push(vals, list_get(r, 7))
+        bind mins = list_push(mins, list_get(r, 3)) bind maxs = list_push(maxs, list_get(r, 4)) bind decs = list_push(decs, list_get(r, 5))
+        bind tabof = list_push(tabof, list_get(r, 6))
+        bind i = i + 1.0
+    }
+    st_set("pm_live", 0.0)
+    params_open("Tailor: measured for the last base body", "cg.tailor", names, vals, mins, maxs, decs)
+    params_tabs(tl_tabs(), tabof)
+    params_presets(tl_preset_names(), 1.0)
+}
+fn tl_make(v) {
+    if cg_p("hu") < 0.0001 { st_set("status", "Generate a base body first") return 0.0 - 1.0 }
+    me_undo_push()
+    tl_resolve(v)
+    bind ps = tl_pieces()
+    bind first = cg_assemble(ps, true, "Clothing", true)
+    if first >= 0.0 {
+        me_select_object(first, false)
+        st_set("status", "Tailored " + num_str(len(ps)) + " garment pieces for the " + num_str(cg_p("height")) + " m body")
+    }
+    return first
+}
+
+# paint order of garments: skin 0, trousers / boots / gloves / kilt 1, shirt-like tops and sleeves 2, belts / plates / scarf / hats 3
+# (the cape stays 0: it is ordered by depth, behind the body from the front and in front of it from behind)
+fn tl_layer(nm) {
+    if str_starts_with(nm, "Trousers") || str_starts_with(nm, "Boot") || str_starts_with(nm, "Glove") || str_starts_with(nm, "Skirt") { return 1.0 }
+    if str_starts_with(nm, "Tunic") || str_starts_with(nm, "Shirt") || str_starts_with(nm, "Robe") || str_starts_with(nm, "Surcoat") || str_starts_with(nm, "Sleeve") { return 2.0 }
+    if str_starts_with(nm, "Cape") { return 0.0 }
+    return 3.0
+}

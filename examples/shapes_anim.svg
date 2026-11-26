@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with LingModeler 2030.1.0 (from a .ling vector document) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <g id="layer1" data-name="Layer 1">
+    <path id="rect_1" d="M60,60 L220,60 L220,180 L60,180 L60,60 Z" fill="#3baaeb" stroke="#141820" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <path id="ellipse_2" d="M420,140 C420,178.659929 379.705623,210 330,210 C280.294377,210 240,178.659929 240,140 C240,101.340071 280.294377,70 330,70 C379.705623,70 420,101.340071 420,140 Z" fill="#f7941e" stroke="#141820" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <g transform="translate(40 0)">
+      <animateTransform attributeName="transform" type="translate" values="0 0;0.405093 0;1.574074 0;3.4375 0;5.925926 0;8.969907 0;12.5 0;16.446759 0;20.740741 0;25.3125 0;30.092593 0;35.011574 0;40 0;44.988426 0;49.907407 0;54.6875 0;59.259259 0;63.553241 0;67.5 0;71.030093 0;74.074074 0;76.5625 0;78.425926 0;79.594907 0;80 0" dur="1s" repeatCount="indefinite"/>
+      <g>
+        <animateTransform attributeName="transform" type="rotate" values="0 256 329.495935;0.348151 256 329.495935;1.352817 256 329.495935;2.954314 256 329.495935;5.092958 256 329.495935;7.709068 256 329.495935;10.742959 256 329.495935;14.134948 256 329.495935;17.825354 256 329.495935;21.754491 256 329.495935;25.862678 256 329.495935;30.090231 256 329.495935;34.377468 256 329.495935;38.664704 256 329.495935;42.892257 256 329.495935;47.000444 256 329.495935;50.929582 256 329.495935;54.619987 256 329.495935;58.011977 256 329.495935;61.045868 256 329.495935;63.661977 256 329.495935;65.800622 256 329.495935;67.402118 256 329.495935;68.406784 256 329.495935;68.754935 256 329.495935" dur="1s" repeatCount="indefinite"/>
+        <g transform="translate(256 329.495935)"><g>
+          <animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1;1 1" dur="1s" repeatCount="indefinite"/>
+          <g transform="translate(-256 -329.495935)">
+            <path id="star_3" d="M256,230 L285.09537,299.953659 L360.616217,306.008131 L303.077298,355.296341 L320.656378,428.991869 L256,389.5 L191.343622,428.991869 L208.922702,355.296341 L151.383783,306.008131 L226.90463,299.953659 L256,230 Z" fill="#f7d846" stroke="#141820" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" opacity="1">
+              <animate attributeName="opacity" values="1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1" dur="1s" repeatCount="indefinite"/>
+            </path>
+          </g></g></g>
+      </g>
+    </g>
+    <path id="path_4" d="M60,450 C160,380 350,520 450,450" fill="none" stroke="#9a53d6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>

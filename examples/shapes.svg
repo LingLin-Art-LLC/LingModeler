@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created with LingModeler 2030.1.0 (from a .ling vector document) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <g id="layer1" data-name="Layer 1">
+    <path id="rect_1" d="M60,60 L220,60 L220,180 L60,180 L60,60 Z" fill="#3baaeb" stroke="#141820" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <path id="ellipse_2" d="M420,140 C420,178.659929 379.705623,210 330,210 C280.294377,210 240,178.659929 240,140 C240,101.340071 280.294377,70 330,70 C379.705623,70 420,101.340071 420,140 Z" fill="#f7941e" stroke="#141820" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <path id="star_3" d="M256,230 L285.09537,299.953659 L360.616217,306.008131 L303.077298,355.296341 L320.656378,428.991869 L256,389.5 L191.343622,428.991869 L208.922702,355.296341 L151.383783,306.008131 L226.90463,299.953659 L256,230 Z" fill="#f7d846" stroke="#141820" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" transform="matrix(0.825336 0.564642 -0.564642 0.825336 270.761482 -86.997268)"/>
+    <path id="path_4" d="M60,450 C160,380 350,520 450,450" fill="none" stroke="#9a53d6" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+</svg>
